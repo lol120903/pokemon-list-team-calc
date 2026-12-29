@@ -30,6 +30,12 @@
             <p class="eyebrow">Plan your next battle</p>
             <h1 id="builder-title">Team builder</h1>
           </div>
+          <div class="page-heading-controls">
+            <label class="generation-select">
+              <span>Moveset from</span>
+              <select data-version-select aria-label="Moveset game"></select>
+            </label>
+          </div>
         </div>
 
         <div class="builder-layout">
@@ -58,23 +64,6 @@
               </label>
             </div>
             <div id="team-list" class="team-list"></div>
-            <div class="learnset-row">
-              <span class="muted">Move learnset</span>
-              <label class="version-control">
-                <span>Version</span>
-                <select id="version-select" aria-label="Learnset generation">
-                  <option value="red-blue">Gen 1 · Red / Blue</option>
-                  <option value="gold-silver">Gen 2 · Gold / Silver</option>
-                  <option value="ruby-sapphire">Gen 3 · Ruby / Sapphire</option>
-                  <option value="diamond-pearl">Gen 4 · Diamond / Pearl</option>
-                  <option value="black-white">Gen 5 · Black / White</option>
-                  <option value="x-y">Gen 6 · X / Y</option>
-                  <option value="sun-moon">Gen 7 · Sun / Moon</option>
-                  <option value="sword-shield">Gen 8 · Sword / Shield</option>
-                  <option value="scarlet-violet" selected>Gen 9 · Scarlet / Violet</option>
-                </select>
-              </label>
-            </div>
             <form id="add-team-form" class="team-add-form">
               <label class="field-label" for="add-search">Add a Pokémon</label>
               <div class="team-add-controls">
@@ -108,21 +97,27 @@
             <p class="eyebrow">Explore species, forms, and battle data</p>
             <h1 id="pokedex-title">Pokédex</h1>
           </div>
-          <label class="generation-select">
-            <span>Generation</span>
-            <select id="generation-select">
-              <option value="all">All generations</option>
-              <option value="1">Generation 1</option>
-              <option value="2">Generation 2</option>
-              <option value="3">Generation 3</option>
-              <option value="4">Generation 4</option>
-              <option value="5">Generation 5</option>
-              <option value="6">Generation 6</option>
-              <option value="7">Generation 7</option>
-              <option value="8">Generation 8</option>
-              <option value="9">Generation 9</option>
-            </select>
-          </label>
+          <div class="page-heading-controls">
+            <label class="generation-select">
+              <span>Generation</span>
+              <select id="generation-select">
+                <option value="all">All generations</option>
+                <option value="1">Generation 1</option>
+                <option value="2">Generation 2</option>
+                <option value="3">Generation 3</option>
+                <option value="4">Generation 4</option>
+                <option value="5">Generation 5</option>
+                <option value="6">Generation 6</option>
+                <option value="7">Generation 7</option>
+                <option value="8">Generation 8</option>
+                <option value="9">Generation 9</option>
+              </select>
+            </label>
+            <label class="generation-select">
+              <span>Moveset from</span>
+              <select data-version-select aria-label="Moveset game"></select>
+            </label>
+          </div>
         </div>
 
         <section class="panel dex-panel" aria-label="Pokémon list">
@@ -146,6 +141,7 @@
               <thead>
                 <tr>
                 <th data-column="id"><button data-sort="id" class="sort-button"># <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="sprite">Sprite</th>
                 <th data-column="name"><button data-sort="name" class="sort-button">Pokémon <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
                 <th data-column="types"><button data-sort="types" class="sort-button">Type <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
                 <th data-column="abilities"><button data-sort="abilities" class="sort-button">Abilities <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>

@@ -120,3 +120,22 @@ test("returns only learnset entries for the selected version group", () => {
   assert.deepEqual(getMovesForVersion(moves, "red-blue").map((move) => move.name), ["thunderbolt"]);
   assert.deepEqual(getMovesForVersion(moves, "scarlet-violet").map((move) => move.name), ["quick-attack", "thunderbolt"]);
 });
+
+test("flags special/costume and duplicate variant forms for hiding", () => {
+  assert.equal(isSpecialPokemon({ name: "pikachu-rock-star" }), true);
+  assert.equal(isSpecialPokemon({ name: "pikachu-original-cap" }), true);
+  assert.equal(isSpecialPokemon({ name: "greninja-ash" }), true);
+  assert.equal(isSpecialPokemon({ name: "squawkabilly-blue-plumage" }), true);
+  assert.equal(isSpecialPokemon({ name: "squawkabilly-green-plumage" }), false);
+  assert.equal(isSpecialPokemon({ name: "maushold-family-of-three" }), true);
+  assert.equal(isSpecialPokemon({ name: "maushold-family-of-four" }), false);
+  assert.equal(isSpecialPokemon({ name: "tatsugiri-droopy" }), true);
+  assert.equal(isSpecialPokemon({ name: "tatsugiri-curly" }), false);
+  assert.equal(isSpecialPokemon({ name: "tatsugiri-droopy-mega" }), true);
+  assert.equal(isSpecialPokemon({ name: "dudunsparce-three-segment" }), true);
+  assert.equal(isSpecialPokemon({ name: "dudunsparce-two-segment" }), false);
+  assert.equal(isSpecialPokemon({ name: "koraidon-limited-build" }), true);
+  assert.equal(isSpecialPokemon({ name: "koraidon" }), false);
+  assert.equal(isSpecialPokemon({ name: "miraidon-glide-mode" }), true);
+  assert.equal(isSpecialPokemon({ name: "miraidon" }), false);
+});

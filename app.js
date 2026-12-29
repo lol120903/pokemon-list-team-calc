@@ -17,11 +17,17 @@ import {
 
 const API = "https://pokeapi.co/api/v2";
 const CATALOG_PAGE_SIZE = 200;
-const DETAIL_BATCH_SIZE = 48;
-const SUPPORTED_VERSIONS = new Set([
-  "red-blue", "gold-silver", "ruby-sapphire", "diamond-pearl", "black-white",
-  "x-y", "sun-moon", "sword-shield", "scarlet-violet",
-]);
+const DETAIL_BATCH_SIZE = 12;
+const API_CACHE_NAME = "pokebench-api-cache-v1";
+const API_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
+const VERSION_OPTIONS = [
+  ["red-blue", "Gen 1 · Red / Blue"], ["gold-silver", "Gen 2 · Gold / Silver"],
+  ["ruby-sapphire", "Gen 3 · Ruby / Sapphire"], ["diamond-pearl", "Gen 4 · Diamond / Pearl"],
+  ["black-white", "Gen 5 · Black / White"], ["x-y", "Gen 6 · X / Y"],
+  ["sun-moon", "Gen 7 · Sun / Moon"], ["sword-shield", "Gen 8 · Sword / Shield"],
+  ["scarlet-violet", "Gen 9 · Scarlet / Violet"],
+];
+const SUPPORTED_VERSIONS = new Set(VERSION_OPTIONS.map(([version]) => version));
 
 const state = {
   dex: [],
@@ -30,6 +36,8 @@ const state = {
   listDetails: new Map(),
   dexMetadata: new Map(),
   dexMetadataRequests: new Map(),
+  dexExpandedMoveSet: null,
+  dexExpandedMoveRequest: null,
   dexLoadRunId: 0,
   dexCatalogLoading: true,
   dexCatalogProgress: 0,
@@ -54,6 +62,8 @@ const state = {
   version: "scarlet-violet",
   toastTimer: 0,
 };
+
+let apiCacheDatabase;
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -86,10 +96,16 @@ async function getJSON(url) {
   if (state.detailCache.has(url)) return state.detailCache.get(url);
   if (state.pendingRequests.has(url)) return state.pendingRequests.get(url);
   const request = (async () => {
+    const cached = await readCachedJSON(url);
+    if (cached && Date.now() - cached.cachedAt < API_CACHE_TTL) {
+      state.detailCache.set(url, cached.data);
+      return cached.data;
+    }
     const response = await fetch(url);
     if (!response.ok) throw new Error(`PokéAPI request failed (${response.status}): ${url}`);
     const data = await response.json();
     state.detailCache.set(url, data);
+    void writeCachedJSON(url, data);
     return data;
   })();
   state.pendingRequests.set(url, request);
@@ -97,6 +113,53 @@ async function getJSON(url) {
     return await request;
   } finally {
     state.pendingRequests.delete(url);
+  }
+}
+
+function openApiCache() {
+  if (!("indexedDB" in globalThis)) return Promise.resolve(null);
+  if (apiCacheDatabase) return apiCacheDatabase;
+  apiCacheDatabase = new Promise((resolve) => {
+    const request = indexedDB.open(API_CACHE_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("responses")) {
+        request.result.createObjectStore("responses", { keyPath: "url" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => resolve(null);
+    request.onblocked = () => resolve(null);
+  });
+  return apiCacheDatabase;
+}
+
+async function readCachedJSON(url) {
+  try {
+    const database = await openApiCache();
+    if (!database) return null;
+    return await new Promise((resolve) => {
+      const request = database.transaction("responses", "readonly").objectStore("responses").get(url);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedJSON(url, data) {
+  try {
+    const database = await openApiCache();
+    if (!database) return;
+    await new Promise((resolve) => {
+      const transaction = database.transaction("responses", "readwrite");
+      transaction.objectStore("responses").put({ url, data, cachedAt: Date.now() });
+      transaction.oncomplete = resolve;
+      transaction.onerror = resolve;
+      transaction.onabort = resolve;
+    });
+  } catch {
+    // Persistent caching is optional; API loading still works without it.
   }
 }
 
@@ -278,8 +341,7 @@ async function loadAllDexMetadata() {
 
 function isSpecialEntry(entry) {
   const data = state.dexMetadata.get(entry.id) || detailFor(entry);
-  if (!data) return false;
-  return isSpecialPokemon(data);
+  return isSpecialPokemon(data || entry);
 }
 
 function getFilteredCatalog() {
@@ -324,8 +386,12 @@ const NUMERIC_DEX_COLUMNS = new Set([
   "id", ...STAT_KEYS, "bst", "weight", "height", "generation", "evolutionStage",
 ]);
 const CHECKLIST_DEX_COLUMNS = new Set(["types", "abilities", "category", "region", "eggGroups"]);
+const DEFAULT_HIDDEN_DEX_COLUMNS = [
+  "isMega", "weight", "height", "eggGroups", "generation", "evolutionStage",
+  "previousEvolution", "evolvesInto",
+];
 const DEX_COLUMN_LABELS = {
-  id: "National Dex number", name: "Pokémon", types: "Type", abilities: "Abilities",
+  id: "National Dex number", sprite: "Sprite", name: "Pokémon", types: "Type", abilities: "Abilities",
   hp: "HP", attack: "Attack", defense: "Defense", "special-attack": "Special Attack",
   "special-defense": "Special Defense", speed: "Speed", bst: "BST", isMega: "Mega",
   category: "Category", region: "Region / Form", weight: "Weight", height: "Height",
@@ -344,7 +410,12 @@ const NUMERIC_FILTER_OPERATORS = [
 
 function restoreHiddenDexColumns() {
   try {
-    const saved = JSON.parse(localStorage.getItem("pokebench-hidden-dex-columns-v1") || "[]");
+    const savedColumns = localStorage.getItem("pokebench-hidden-dex-columns-v1");
+    if (savedColumns === null) {
+      state.hiddenDexColumns = new Set(DEFAULT_HIDDEN_DEX_COLUMNS);
+      return;
+    }
+    const saved = JSON.parse(savedColumns);
     if (Array.isArray(saved)) {
       state.hiddenDexColumns = new Set(saved.filter((key) => key !== "name"
         && Object.prototype.hasOwnProperty.call(DEX_COLUMN_LABELS, key)));
@@ -538,12 +609,6 @@ function renderDexPage() {
     applyDexColumnVisibility();
     return;
   }
-  if (state.dexDetailsLoading) {
-    tbody.innerHTML = `<tr><td colspan="${visibleColumnCount}" class="empty-cell">Loading all Pokémon details: ${state.dexDetailProgress.toLocaleString()} / ${state.dex.length.toLocaleString()}…</td></tr>`;
-    $("#dex-status").textContent = `Loading Pokémon details: ${state.dexDetailProgress.toLocaleString()} / ${state.dex.length.toLocaleString()}${state.dexDetailFailures.size ? ` · ${state.dexDetailFailures.size} request(s) failed` : ""}`;
-    applyDexColumnVisibility();
-    return;
-  }
   const rows = filtered.filter((entry) => {
     const data = state.dexMetadata.get(entry.id);
     if (!data) return false;
@@ -564,10 +629,11 @@ function renderDexPage() {
     const stats = data.stats;
     const bst = Object.values(stats).reduce((sum, value) => sum + value, 0);
     const expanded = state.expandedId === entry.id;
-    const movePreview = data.moves.slice(0, 20).map((move) => titleCase(move.name)).join(", ");
+    if (expanded) void loadDexExpandedMoves(entry.id, data.moves, state.version);
     return `<tr data-detail-id="${entry.id}">
       <td data-column="id">${String(data.speciesId).padStart(3, "0")}</td>
-      <td data-column="name" class="dex-name-cell">${pokemonImage(data.sprite, data.artwork, `${data.name} sprite`)}<span>${escapeHTML(data.name)}</span></td>
+      <td data-column="sprite" class="dex-sprite-cell">${pokemonImage(data.sprite, data.artwork, `${data.name} sprite`)}</td>
+      <td data-column="name" class="dex-name-cell">${escapeHTML(data.name)}</td>
       <td data-column="types">${typePills(data.types)}</td>
       <td data-column="abilities" class="mini-abilities">${escapeHTML(data.abilities.map((ability) => ability.name).join(", "))}</td>
       <td data-column="hp">${stats.hp ?? "—"}</td><td data-column="attack">${stats.attack ?? "—"}</td><td data-column="defense">${stats.defense ?? "—"}</td>
@@ -584,13 +650,71 @@ function renderDexPage() {
       <td data-column="previousEvolution">${escapeHTML(titleCase(data.previousEvolution) || "—")}</td>
       <td data-column="evolvesInto">${escapeHTML(data.evolvesInto.map(titleCase).join(", ") || "—")}</td>
       <td data-column="moves"><button class="text-button move-expand" data-expand-id="${entry.id}" aria-expanded="${expanded}">${expanded ? "Hide" : "Show"} moves</button></td></tr>
-      ${expanded ? `<tr class="expanded-moves"><td colspan="${visibleColumnCount}"><strong>Learnable in ${escapeHTML(titleCase(state.version))}</strong><p>${escapeHTML(movePreview || "No moves listed for this version.")}</p>${data.moves.length > 20 ? `<span class="muted">+ ${data.moves.length - 20} more · Open details for move effects and power</span>` : ""}</td></tr>` : ""}`;
+      ${expanded ? `<tr class="expanded-moves"><td colspan="${visibleColumnCount}"><strong>Learnable in ${escapeHTML(titleCase(state.version))}</strong><div class="dex-move-set" data-dex-moves="${entry.id}"><p class="muted">Loading move details…</p></div></td></tr>` : ""}`;
   }).join("");
-  const noMatches = rows.length ? "" : `<tr><td colspan="${visibleColumnCount}" class="empty-cell">No matching Pokémon.</td></tr>`;
+  const noMatches = rows.length ? "" : `<tr><td colspan="${visibleColumnCount}" class="empty-cell">${state.dexDetailsLoading ? "Loading matching Pokémon details…" : "No matching Pokémon."}</td></tr>`;
   tbody.innerHTML = `${errorRow}${pokemonRows}${noMatches}`;
   applyDexColumnVisibility();
   const activeFilters = Object.keys(state.dexFilters).length + ($("#dex-search").value.trim() ? 1 : 0) + ($("#generation-select").value !== "all" ? 1 : 0) + (state.hideSpecialPokemon ? 1 : 0);
-  $("#dex-status").textContent = `${rows.length.toLocaleString()} match(es) · ${filtered.length.toLocaleString()} entries in search scope · ${state.dex.length.toLocaleString()} total · ${activeFilters} filter(s) applied${state.hideSpecialPokemon ? " · special Pokémon hidden" : ""}${failureCount ? ` · ${failureCount} detail request(s) failed` : ""}`;
+  const loadingStatus = state.dexDetailsLoading
+    ? ` · Loading details ${state.dexDetailProgress.toLocaleString()} / ${state.dex.length.toLocaleString()} (results are partial)`
+    : "";
+  $("#dex-status").textContent = `${rows.length.toLocaleString()} match(es)${loadingStatus} · ${filtered.length.toLocaleString()} entries in search scope · ${state.dex.length.toLocaleString()} total · ${activeFilters} filter(s) applied${state.hideSpecialPokemon ? " · special Pokémon hidden" : ""}${failureCount ? ` · ${failureCount} detail request(s) failed` : ""}`;
+}
+
+function moveEffectText(detail) {
+  const entry = detail.effect_entries?.find((item) => item.language.name === "en");
+  return (entry?.short_effect || entry?.effect || "No English effect description available.")
+    .replace(/\$effect_chance/g, detail.effect_chance ?? "");
+}
+
+function renderDexMoveSet(id, version, items, loaded, total) {
+  const target = $(`[data-dex-moves="${id}"]`);
+  if (!target || state.expandedId !== id || state.version !== version) return;
+  const groups = [
+    ["status", "Status moves"],
+    ["special", "Special moves"],
+    ["physical", "Physical moves"],
+  ];
+  target.innerHTML = `${groups.map(([category, label]) => {
+    const moves = items.filter((item) => item.detail?.damage_class?.name === category);
+    const emptyLabel = loaded < total ? "Loading moves…" : `No ${category} moves.`;
+    return `<section class="dex-move-group"><h4>${label} <span>${moves.length}</span></h4><div class="dex-move-cards">${moves.length ? moves.map(({ detail }) => `<article class="dex-move-card"><div class="dex-move-title"><strong>${escapeHTML(titleCase(detail.name))}</strong><span>${detail.power ?? "—"} power</span></div><span class="type-pill" style="--type-color:${TYPE_COLORS[detail.type.name] || "#8793a7"}">${escapeHTML(titleCase(detail.type.name))}</span><p>${escapeHTML(moveEffectText(detail))}</p></article>`).join("") : `<p class="muted">${emptyLabel}</p>`}</div></section>`;
+  }).join("")}${items.some((item) => item.error) ? `<p class="error-text">${items.filter((item) => item.error).length} move detail(s) could not be loaded.</p>` : ""}${loaded < total ? `<p class="muted dex-move-progress">Loading move details ${loaded} / ${total}…</p>` : ""}`;
+}
+
+async function loadDexExpandedMoves(id, moves, version) {
+  const key = `${id}:${version}`;
+  if (state.dexExpandedMoveSet?.key === key && state.dexExpandedMoveSet.loaded === state.dexExpandedMoveSet.total) {
+    const { items, loaded, total } = state.dexExpandedMoveSet;
+    queueMicrotask(() => renderDexMoveSet(id, version, items, loaded, total));
+    return;
+  }
+  if (state.dexExpandedMoveRequest?.key === key) return state.dexExpandedMoveRequest.promise;
+  const request = (async () => {
+    const items = state.dexExpandedMoveSet?.key === key ? [...state.dexExpandedMoveSet.items] : [];
+    if (!moves.length) {
+      state.dexExpandedMoveSet = { key, items, loaded: 0, total: 0 };
+      queueMicrotask(() => renderDexMoveSet(id, version, items, 0, 0));
+      return;
+    }
+    for (let offset = items.length; offset < moves.length; offset += 12) {
+      if (state.expandedId !== id || state.version !== version) return;
+      const batch = moves.slice(offset, offset + 12);
+      const results = await mapWithLimit(batch, 6, async (move) => ({ move, detail: await getJSON(move.url) }));
+      results.forEach((result, index) => {
+        items.push(result.status === "fulfilled" ? result.value : { move: batch[index], error: result.reason });
+      });
+      state.dexExpandedMoveSet = { key, items: [...items], loaded: items.length, total: moves.length };
+      renderDexMoveSet(id, version, items, items.length, moves.length);
+    }
+  })();
+  state.dexExpandedMoveRequest = { key, promise: request };
+  try {
+    await request;
+  } finally {
+    if (state.dexExpandedMoveRequest?.promise === request) state.dexExpandedMoveRequest = null;
+  }
 }
 
 function showToast(message) {
@@ -641,7 +765,14 @@ function restoreTeam() {
   $("#team-size").value = state.teamSize;
   $("#shared-level").value = state.teamLevel;
   $("#shared-level-enabled").checked = state.sharedLevel;
-  $("#version-select").value = state.version;
+  $$('[data-version-select]').forEach((select) => { select.value = state.version; });
+}
+
+function initializeVersionSelects() {
+  $$('[data-version-select]').forEach((select) => {
+    select.innerHTML = VERSION_OPTIONS.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+    select.value = state.version;
+  });
 }
 
 function cleanStatValues(values, fallback, max) {
@@ -934,12 +1065,10 @@ async function renderSelectedMoveInfo(index, moveIndex, moveName) {
   if (!move) return;
   const detail = await getJSON(move.url);
   if (state.team[index] !== member) return;
-  const effect = detail.effect_entries?.find((entry) => entry.language.name === "en")?.short_effect
-    || detail.effect_entries?.find((entry) => entry.language.name === "en")?.effect
-    || "No English effect description available.";
+  const effect = moveEffectText(detail);
   const target = $(`#move-effect-${index}-${moveIndex}`);
   if (!target || member.moves[moveIndex] !== moveName) return;
-  target.innerHTML = `<div class="move-detail"><strong>${escapeHTML(titleCase(moveName))} · ${escapeHTML(detail.power ?? "—")} power · ${escapeHTML(detail.accuracy ?? "—")}% acc</strong><p>${escapeHTML(effect.replace(/\$effect_chance/g, detail.effect_chance ?? ""))}</p></div>`;
+  target.innerHTML = `<div class="move-detail"><strong>${escapeHTML(titleCase(moveName))} · ${escapeHTML(detail.power ?? "—")} power · ${escapeHTML(detail.accuracy ?? "—")}% acc</strong><p>${escapeHTML(effect)}</p></div>`;
 }
 
 async function renderSelectedAbilityInfo(index) {
@@ -1016,13 +1145,11 @@ async function loadDetailDescriptions() {
     mapWithLimit(moves, 6, async (item) => {
       try {
         const data = await getJSON(item.dataset.moveUrl);
-        const effect = data.effect_entries?.find((entry) => entry.language.name === "en")?.short_effect
-          || data.effect_entries?.find((entry) => entry.language.name === "en")?.effect
-          || "No English effect description available.";
+        const effect = moveEffectText(data);
         const power = $(".move-detail > strong", item);
         if (power) power.textContent = `${titleCase(data.name)} · ${data.power ?? "—"} power · ${data.accuracy ?? "—"}% accuracy`;
         const paragraph = $("p", item);
-        if (paragraph) { paragraph.className = ""; paragraph.textContent = effect.replace(/\$effect_chance/g, data.effect_chance ?? ""); }
+        if (paragraph) { paragraph.className = ""; paragraph.textContent = effect; }
         const tags = $(".move-tags", item);
         if (tags) tags.insertAdjacentHTML("beforeend", `<span class="type-pill" style="--type-color:${TYPE_COLORS[data.type.name] || "#8793a7"}">${escapeHTML(data.type.name)}</span>`);
       } catch (error) {
@@ -1110,8 +1237,9 @@ function initializeEvents() {
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => switchView(tab.dataset.view)));
   $$("[data-open-pokedex]").forEach((button) => button.addEventListener("click", () => switchView("pokedex")));
   initializeColumnVisibility();
-  $("#version-select").addEventListener("change", (event) => {
+  $$('[data-version-select]').forEach((select) => select.addEventListener("change", (event) => {
     state.version = event.target.value;
+    $$('[data-version-select]').forEach((otherSelect) => { otherSelect.value = state.version; });
     state.listDetails.clear();
     state.dexMetadata.clear();
     state.teamLoadErrors.clear();
@@ -1124,7 +1252,7 @@ function initializeEvents() {
       } else loadAllDexMetadata();
     }
     persistTeam();
-  });
+  }));
   $("#generation-select").addEventListener("change", () => { state.generation = $("#generation-select").value; renderDexPage(); });
   $("#dex-search").addEventListener("input", renderDexPage);
   const specialToggle = $("#hide-special-pokemon");
@@ -1239,6 +1367,7 @@ function initializeEvents() {
   });
 }
 
+initializeVersionSelects();
 restoreTeam();
 initializeEvents();
 loadCatalog();

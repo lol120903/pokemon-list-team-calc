@@ -20,11 +20,12 @@ Build locally with `npm run build`; preview the production build with `npm run p
 - Load all PokéAPI Pokémon/form entries at startup into one continuous Pokédex list; inspect types, abilities, base stats/BST, mega/regional form labels, category, height/weight, egg groups, generation, and evolution relationships.
 - Filter and sort the full loaded Pokédex by every visible column. Multi-value filters match any checked type, ability, category, form, or egg group; columns can be hidden from the Columns menu.
 - Expand learnable-move names in the table; open details for move power/effect, abilities, evolution, forms, and other species information.
+- Choose the game/version group for learnsets from the selector beside the Pokédex generation filter; the choice updates Pokédex move lists and team move options.
 - Assemble teams from 1–12 members (default six), choose an individual or shared level, ability, nature, EVs/IVs, and up to four moves learnable in the selected version.
 - Review basic defensive type matchups and offensive move-type coverage.
 - Save and restore a single team in browser local storage.
 
-PokéAPI catalog names are requested in pages of 200, then detail metadata is loaded in batches with at most six Pokémon requests in flight. Startup can take a while and uses more network data than lazy page loading; progress and failed detail requests are reported in the Pokédex. Generation filtering shows default National Dex species, while alternate forms remain available in the all-generations view.
+PokéAPI catalog names are requested in pages of 200, then detail metadata is loaded progressively in small batches with at most six Pokémon requests in flight. Loaded entries appear while the remaining details continue loading, and API responses are cached in IndexedDB for 30 days across refreshes. The Pokédex reports progress and failed detail requests. Generation filtering shows default National Dex species, while alternate forms remain available in the all-generations view.
 
 The calculator currently uses modern (Gen III–IX) stat formulas, including the 510 EV budget and Shedinja's 1 HP. Gen I–II use DVs/stat experience and have no natures; the app disables nature selection and marks those sets as not modeled. Coverage uses the modern type chart and is not a damage calculator.
 

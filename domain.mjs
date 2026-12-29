@@ -82,10 +82,26 @@ export function normalizeEvs(values) {
   }));
 }
 
+const HIDDEN_VARIANT_NAMES = new Set([
+  'squawkabilly-blue-plumage',
+  'squawkabilly-yellow-plumage',
+  'squawkabilly-white-plumage',
+  'maushold-family-of-three',
+  'tatsugiri-droopy',
+  'tatsugiri-stretchy',
+  'tatsugiri-curly-mega',
+  'tatsugiri-droopy-mega',
+  'tatsugiri-stretchy-mega',
+  'dudunsparce-three-segment',
+]);
+
 export function isSpecialPokemon(data) {
   const name = String(data?.name || '').toLowerCase();
   const formName = String(data?.formName || '').toLowerCase();
   const text = `${name} ${formName}`;
+  if (HIDDEN_VARIANT_NAMES.has(name)) return true;
+  if (/^koraidon-/.test(name) && name !== 'koraidon') return true;
+  if (/^miraidon-/.test(name) && name !== 'miraidon') return true;
   if (name.startsWith('pikachu-')) return true;
   if (/(^|-)starter($|-)/.test(name)) return true;
   if (/(^|-)totem($|-)/.test(name)) return true;
