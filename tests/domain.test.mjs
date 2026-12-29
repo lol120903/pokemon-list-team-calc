@@ -1,0 +1,122 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { calculateStats, generationForId, getMovesForVersion, matchesDexFilter, normalizeEvs, speciesIdFromUrl, typeEffectiveness } from "../domain.mjs";
+
+test("calculates modern level-50 stats and applies nature only to non-HP stats", () => {
+  const baseStats = {
+    hp: 100, attack: 100, defense: 100,
+    "special-attack": 100, "special-defense": 100, speed: 100,
+  };
+  const member = {
+    nature: "adamant",
+    evs: { hp: 0, attack: 0, defense: 0, "special-attack": 0, "special-defense": 0, speed: 0 },
+    ivs: { hp: 31, attack: 31, defense: 31, "special-attack": 31, "special-defense": 31, speed: 31 },
+  };
+
+  const stats = calculateStats(baseStats, member, 50);
+  assert.equal(stats.hp, 175);
+  assert.equal(stats.attack, 132);
+  assert.equal(stats["special-attack"], 108);
+  assert.equal(stats.speed, 120);
+});
+
+test("applies EVs in quarter-point increments before level scaling", () => {
+  const stats = calculateStats(
+    { hp: 80, attack: 80, defense: 80, "special-attack": 80, "special-defense": 80, speed: 80 },
+    { nature: "hardy", evs: { attack: 252 }, ivs: { attack: 31 } },
+    100,
+  );
+  assert.equal(stats.attack, 259);
+});
+
+test("keeps Shedinja at 1 HP", () => {
+  const stats = calculateStats(
+    { hp: 1, attack: 90, defense: 45, "special-attack": 30, "special-defense": 30, speed: 40 },
+    { nature: "hardy", evs: {}, ivs: {} },
+    100,
+  );
+  assert.equal(stats.hp, 1);
+});
+
+test("enforces 252 per stat and a 510 total EV budget", () => {
+  const evs = normalizeEvs({
+    hp: 300, attack: 252, defense: 252, "special-attack": 252,
+    "special-defense": 252, speed: 252,
+  });
+  assert.equal(evs.hp, 252);
+  assert.equal(Object.values(evs).reduce((sum, value) => sum + value, 0), 510);
+  assert.equal(evs.attack, 252);
+  assert.equal(evs.defense, 6);
+});
+
+test("multi-value dex filters use any-match semantics and numeric ranges", () => {
+  const pikachu = {
+    speciesId: 25,
+    types: ["electric"],
+    abilities: [{ name: "static" }, { name: "lightning-rod" }],
+    stats: { hp: 35, attack: 55, defense: 40, "special-attack": 50, "special-defense": 50, speed: 90 },
+    isMega: false,
+    category: "Standard",
+    region: "",
+    formName: "Default",
+    eggGroups: ["field", "fairy"],
+    generation: 1,
+    evolutionStage: 2,
+    previousEvolution: "pichu",
+    evolvesInto: ["raichu"],
+    moves: [{ name: "thunderbolt" }],
+  };
+  assert.equal(matchesDexFilter(pikachu, "types", "fire, electric"), true);
+  assert.equal(matchesDexFilter(pikachu, "abilities", "levitate, lightning"), true);
+  assert.equal(matchesDexFilter(pikachu, "speed", ">=90"), true);
+  assert.equal(matchesDexFilter(pikachu, "bst", "300-330"), true);
+  assert.equal(matchesDexFilter(pikachu, "moves", "thunder, ice"), true);
+  assert.equal(matchesDexFilter(pikachu, "eggGroups", "monster"), false);
+  assert.equal(matchesDexFilter(pikachu, "types", { selectedValues: ["electric"] }), true);
+  assert.equal(matchesDexFilter(pikachu, "abilities", { selectedValues: ["static"] }), true);
+  assert.equal(matchesDexFilter(pikachu, "speed", { operator: "greaterOrEqual", value: "90" }), true);
+  assert.equal(matchesDexFilter(pikachu, "speed", { operator: "between", value: "80", valueTo: "100" }), true);
+  assert.equal(matchesDexFilter(pikachu, "speed", { operator: "between", value: "91", valueTo: "100" }), false);
+  assert.equal(matchesDexFilter(pikachu, "previousEvolution", { operator: "isNotBlank" }), true);
+  assert.equal(matchesDexFilter(pikachu, "evolvesInto", { operator: "isBlank" }), false);
+  assert.equal(matchesDexFilter({ ...pikachu, previousEvolution: "", evolvesInto: [] }, "previousEvolution", { operator: "isBlank" }), true);
+});
+
+test("combines dual-type weaknesses, resistances, and immunities", () => {
+  assert.equal(typeEffectiveness("fire", ["grass", "steel"]), 4);
+  assert.equal(typeEffectiveness("water", ["grass", "dragon"]), 0.25);
+  assert.equal(typeEffectiveness("normal", ["ghost"]), 0);
+  assert.equal(typeEffectiveness("electric", ["water", "flying"]), 4);
+});
+
+test("maps National Dex numbers to generations", () => {
+  assert.equal(generationForId(1), 1);
+  assert.equal(generationForId(905), 8);
+  assert.equal(generationForId(906), 9);
+});
+
+test("parses PokéAPI species URLs separately from Pokémon form URLs", () => {
+  assert.equal(speciesIdFromUrl("https://pokeapi.co/api/v2/pokemon-species/132/"), 132);
+  assert.equal(speciesIdFromUrl("https://pokeapi.co/api/v2/pokemon/10091/"), 0);
+});
+
+test("returns only learnset entries for the selected version group", () => {
+  const moves = [
+    {
+      move: { name: "thunderbolt", url: "move/1" },
+      version_group_details: [
+        { version_group: { name: "red-blue" }, move_learn_method: { name: "machine" }, level_learned_at: 0 },
+        { version_group: { name: "scarlet-violet" }, move_learn_method: { name: "machine" }, level_learned_at: 0 },
+      ],
+    },
+    {
+      move: { name: "quick-attack", url: "move/2" },
+      version_group_details: [
+        { version_group: { name: "scarlet-violet" }, move_learn_method: { name: "level-up" }, level_learned_at: 1 },
+      ],
+    },
+  ];
+
+  assert.deepEqual(getMovesForVersion(moves, "red-blue").map((move) => move.name), ["thunderbolt"]);
+  assert.deepEqual(getMovesForVersion(moves, "scarlet-violet").map((move) => move.name), ["quick-attack", "thunderbolt"]);
+});

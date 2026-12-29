@@ -1,0 +1,1244 @@
+import {
+  GEN_RANGES,
+  NATURES,
+  STAT_KEYS,
+  STAT_LABELS,
+  TYPE_COLORS,
+  TYPE_NAMES,
+  calculateStats as calculatePokemonStats,
+  generationForId,
+  getMovesForVersion,
+  isSpecialPokemon,
+  matchesDexFilter,
+  normalizeEvs,
+  speciesIdFromUrl,
+  typeEffectiveness,
+} from "./domain.mjs";
+
+const API = "https://pokeapi.co/api/v2";
+const CATALOG_PAGE_SIZE = 200;
+const DETAIL_BATCH_SIZE = 48;
+const SUPPORTED_VERSIONS = new Set([
+  "red-blue", "gold-silver", "ruby-sapphire", "diamond-pearl", "black-white",
+  "x-y", "sun-moon", "sword-shield", "scarlet-violet",
+]);
+
+const state = {
+  dex: [],
+  detailCache: new Map(),
+  pendingRequests: new Map(),
+  listDetails: new Map(),
+  dexMetadata: new Map(),
+  dexMetadataRequests: new Map(),
+  dexLoadRunId: 0,
+  dexCatalogLoading: true,
+  dexCatalogProgress: 0,
+  dexDetailsLoading: false,
+  dexDetailProgress: 0,
+  dexDetailFailures: new Map(),
+  generation: "all",
+  sort: { key: "id", direction: 1 },
+  dexFilters: {},
+  hiddenDexColumns: new Set(),
+  hideSpecialPokemon: true,
+  expandedId: null,
+  teamSize: 6,
+  teamLevel: 50,
+  sharedLevel: true,
+  team: [],
+  expandedTeamMembers: new Set(),
+  teamLoading: new Set(),
+  teamLoadErrors: new Map(),
+  teamRenderId: 0,
+  coverageRunId: 0,
+  version: "scarlet-violet",
+  toastTimer: 0,
+};
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+})[char]);
+const titleCase = (value) => String(value || "").replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+const dexIdFromUrl = (url) => Number(url.match(/\/pokemon\/(\d+)\/?$/)?.[1] || 0);
+const spriteUrl = (id) => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+const artworkUrl = (id) => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`;
+
+function pokemonImage(src, fallbackSrc, alt, className = "") {
+  const fallback = fallbackSrc && fallbackSrc !== src
+    ? ` data-fallback-src="${escapeHTML(fallbackSrc)}"`
+    : "";
+  const imageClass = className ? ` class="${escapeHTML(className)}"` : "";
+  return `<img${imageClass} src="${escapeHTML(src || fallbackSrc || "")}"${fallback} alt="${escapeHTML(alt)}" loading="lazy" decoding="async">`;
+}
+
+function handlePokemonImageError(event) {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement)) return;
+  const fallback = image.dataset.fallbackSrc;
+  if (!fallback) return;
+  delete image.dataset.fallbackSrc;
+  image.src = fallback;
+}
+
+async function getJSON(url) {
+  if (state.detailCache.has(url)) return state.detailCache.get(url);
+  if (state.pendingRequests.has(url)) return state.pendingRequests.get(url);
+  const request = (async () => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`PokéAPI request failed (${response.status}): ${url}`);
+    const data = await response.json();
+    state.detailCache.set(url, data);
+    return data;
+  })();
+  state.pendingRequests.set(url, request);
+  try {
+    return await request;
+  } finally {
+    state.pendingRequests.delete(url);
+  }
+}
+
+function getTypes(detail) {
+  return [...(detail.types || [])].sort((a, b) => a.slot - b.slot).map(({ type }) => type.name);
+}
+
+function getAbilities(detail) {
+  return (detail.abilities || []).map(({ ability, is_hidden }) => ({ name: ability.name, url: ability.url, hidden: is_hidden }));
+}
+
+function getStats(detail) {
+  return Object.fromEntries((detail.stats || []).map(({ stat, base_stat }) => [stat.name, base_stat]));
+}
+
+async function loadPokemon(id, version = state.version) {
+  const cached = state.listDetails.get(id);
+  if (cached?.version === version) return cached;
+  const detail = await getJSON(`${API}/pokemon/${id}`);
+  const result = {
+    id: detail.id,
+    name: detail.name,
+    speciesId: speciesIdFromUrl(detail.species.url),
+    speciesUrl: detail.species.url,
+    url: `${API}/pokemon/${detail.id}`,
+    sprite: detail.sprites?.front_default || spriteUrl(detail.id),
+    artwork: detail.sprites?.other?.["official-artwork"]?.front_default || detail.sprites?.front_default || spriteUrl(detail.id),
+    types: getTypes(detail),
+    abilities: getAbilities(detail),
+    stats: getStats(detail),
+    moves: getMovesForVersion(detail.moves, version),
+    version,
+    height: detail.height,
+    weight: detail.weight,
+    forms: detail.forms.map((form) => ({ name: form.name, url: form.url })),
+  };
+  if (version === state.version) state.listDetails.set(id, result);
+  return result;
+}
+
+async function loadDexMetadata(id) {
+  const version = state.version;
+  const cached = state.dexMetadata.get(id);
+  if (cached?.version === version) return cached;
+  const pending = state.dexMetadataRequests.get(id);
+  if (pending?.version === version) return pending.promise;
+  const request = (async () => {
+    const data = await loadPokemon(id, version);
+    const species = await getJSON(data.speciesUrl);
+    const chain = species.evolution_chain?.url ? await getJSON(species.evolution_chain.url) : null;
+    const regionMatch = data.name.match(/-(alola|galar|hisui|paldea)(?:-|$)/);
+    const formName = data.name === species.name ? "Default" : data.name.startsWith(`${species.name}-`) ? titleCase(data.name.slice(species.name.length + 1)) : titleCase(data.name);
+    let stage = 1;
+    let evolutions = [];
+    if (chain) {
+      const targetId = species.id;
+      function findStage(node, depth) {
+        const nodeId = Number(node.species.url.match(/\/pokemon-species\/(\d+)\/?$/)?.[1] || 0);
+        if (nodeId === targetId) {
+          stage = depth;
+          evolutions = node.evolves_to.map((child) => child.species.name);
+          return true;
+        }
+        return node.evolves_to.some((child) => findStage(child, depth + 1));
+      }
+      findStage(chain.chain, 1);
+    }
+    const metadata = {
+      ...data,
+      category: species.is_legendary ? "Legendary" : species.is_mythical ? "Mythical" : species.is_baby ? "Baby" : "Standard",
+      isMega: /-mega(?:-|$)/.test(data.name),
+      region: regionMatch ? titleCase(regionMatch[1]) : "",
+      formName,
+      generation: generationForId(data.speciesId),
+      eggGroups: species.egg_groups.map((group) => group.name),
+      evolutionStage: stage,
+      previousEvolution: species.evolves_from_species?.name || "",
+      evolvesInto: evolutions,
+      version,
+    };
+    if (version === state.version) state.dexMetadata.set(id, metadata);
+    return metadata;
+  })();
+  state.dexMetadataRequests.set(id, { version, promise: request });
+  let result;
+  try {
+    result = await request;
+  } finally {
+    if (state.dexMetadataRequests.get(id)?.promise === request) state.dexMetadataRequests.delete(id);
+  }
+  if (version !== state.version) return loadDexMetadata(id);
+  return result;
+}
+
+async function mapWithLimit(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = { status: "fulfilled", value: await worker(items[index]) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  }));
+  return results;
+}
+
+async function loadCatalog() {
+  const status = $("#dex-status");
+  try {
+    const results = [];
+    let offset = 0;
+    let response;
+    do {
+      state.dexCatalogProgress = results.length;
+      status.textContent = `Loading Pokédex catalog… ${results.length.toLocaleString()} loaded`;
+      response = await getJSON(`${API}/pokemon?limit=${CATALOG_PAGE_SIZE}&offset=${offset}`);
+      results.push(...response.results);
+      offset += response.results.length;
+    } while (response.next && response.results.length);
+    state.dexCatalogProgress = results.length;
+    state.dex = results
+      .map((item) => ({ id: dexIdFromUrl(item.url), name: item.name, url: item.url }))
+      .filter((item) => item.id > 0)
+      .sort((a, b) => a.id - b.id);
+    state.dex = [...new Map(state.dex.map((item) => [item.id, item])).values()];
+    state.dexCatalogLoading = false;
+    status.textContent = `${state.dex.length.toLocaleString()} Pokémon and forms found · Loading details…`;
+    renderTeam();
+    await loadAllDexMetadata();
+  } catch (error) {
+    state.dexCatalogLoading = false;
+    status.innerHTML = `<span class="error-text">${escapeHTML(error.message)}. Check your connection and reload.</span>`;
+    $("#dex-rows").innerHTML = `<tr><td colspan="${visibleDexColumnCount()}" class="empty-cell">Pokédex could not be loaded.</td></tr>`;
+    applyDexColumnVisibility();
+    showToast("Couldn't connect to PokéAPI");
+  }
+}
+
+async function loadAllDexMetadata() {
+  const runId = ++state.dexLoadRunId;
+  const entries = state.dex;
+  state.dexDetailsLoading = true;
+  state.dexDetailProgress = 0;
+  state.dexDetailFailures.clear();
+  state.dexMetadata.clear();
+  $("#dex-status").textContent = `Loading Pokémon details: 0 / ${entries.length.toLocaleString()}`;
+  renderDexPage();
+  let version = state.version;
+  let offset = 0;
+  while (offset < entries.length) {
+    const batch = entries.slice(offset, offset + DETAIL_BATCH_SIZE);
+    const results = await mapWithLimit(batch, 6, (entry) => loadDexMetadata(entry.id));
+    if (runId !== state.dexLoadRunId) return;
+    if (version !== state.version) {
+      version = state.version;
+      state.dexMetadata.clear();
+      state.dexDetailFailures.clear();
+      state.dexDetailProgress = 0;
+      offset = 0;
+      renderDexPage();
+      continue;
+    }
+    results.forEach((result, index) => {
+      if (result.status === "rejected") state.dexDetailFailures.set(batch[index].id, result.reason);
+    });
+    offset += batch.length;
+    state.dexDetailProgress = offset;
+    renderDexPage();
+  }
+  if (runId !== state.dexLoadRunId) return;
+  state.dexDetailsLoading = false;
+  await renderDexPage();
+  renderTeam();
+}
+
+function isSpecialEntry(entry) {
+  const data = state.dexMetadata.get(entry.id) || detailFor(entry);
+  if (!data) return false;
+  return isSpecialPokemon(data);
+}
+
+function getFilteredCatalog() {
+  const search = $("#dex-search").value.trim().toLowerCase();
+  const exactId = /^#?\d+$/.test(search) ? Number(search.replace(/^#/, "")) : null;
+  const gen = $("#generation-select").value;
+  return state.dex.filter((entry) => {
+    if (exactId !== null ? entry.id !== exactId : search && !entry.name.includes(search)) return false;
+    if (gen !== "all") {
+      const [min, max] = GEN_RANGES[gen];
+      if (entry.id < min || entry.id > max) return false;
+    }
+    if (state.hideSpecialPokemon && isSpecialEntry(entry)) return false;
+    return true;
+  });
+}
+
+function detailFor(entry) {
+  return state.listDetails.get(entry.id);
+}
+
+function sortValue(row, key) {
+  const data = state.dexMetadata.get(row.id) || detailFor(row);
+  if (!data) return key === "id" ? row.id : "";
+  if (key === "id") return data.speciesId;
+  if (key === "name") return data.name;
+  if (key === "types" || key === "abilities") return data[key].map((item) => typeof item === "string" ? item : item.name).join(" ");
+  if (key === "bst") return Object.values(data.stats).reduce((sum, value) => sum + value, 0);
+  if (STAT_KEYS.includes(key)) return data.stats[key] ?? 0;
+  if (key === "weight" || key === "height") return data[key] / 10;
+  if (key === "region") return data.region || data.formName;
+  if (key === "eggGroups" || key === "evolvesInto") return data[key].join(" ");
+  if (key === "moves") return data.moves.map((move) => move.name).join(" ");
+  return data[key] ?? "";
+}
+
+function typePills(types) {
+  return `<span class="type-list">${types.map((type) => `<span class="type-pill" style="--type-color:${TYPE_COLORS[type] || "#8793a7"}">${escapeHTML(type)}</span>`).join("")}</span>`;
+}
+
+const NUMERIC_DEX_COLUMNS = new Set([
+  "id", ...STAT_KEYS, "bst", "weight", "height", "generation", "evolutionStage",
+]);
+const CHECKLIST_DEX_COLUMNS = new Set(["types", "abilities", "category", "region", "eggGroups"]);
+const DEX_COLUMN_LABELS = {
+  id: "National Dex number", name: "Pokémon", types: "Type", abilities: "Abilities",
+  hp: "HP", attack: "Attack", defense: "Defense", "special-attack": "Special Attack",
+  "special-defense": "Special Defense", speed: "Speed", bst: "BST", isMega: "Mega",
+  category: "Category", region: "Region / Form", weight: "Weight", height: "Height",
+  eggGroups: "Egg group", generation: "Generation", evolutionStage: "Evolution stage",
+  previousEvolution: "Previous evolution", evolvesInto: "Evolves into", moves: "Moves",
+};
+const TEXT_FILTER_OPERATORS = [
+  ["contains", "Contains"], ["notContains", "Does not contain"], ["equals", "Is equal to"],
+  ["notEquals", "Is not equal to"], ["isBlank", "Is blank"], ["isNotBlank", "Is not blank"],
+];
+const NUMERIC_FILTER_OPERATORS = [
+  ["equals", "Is equal to"], ["greaterThan", "Is greater than"], ["greaterOrEqual", "Is greater than or equal to"],
+  ["lessThan", "Is less than"], ["lessOrEqual", "Is less than or equal to"], ["between", "Is between"],
+  ["isBlank", "Is blank"], ["isNotBlank", "Is not blank"],
+];
+
+function restoreHiddenDexColumns() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("pokebench-hidden-dex-columns-v1") || "[]");
+    if (Array.isArray(saved)) {
+      state.hiddenDexColumns = new Set(saved.filter((key) => key !== "name"
+        && Object.prototype.hasOwnProperty.call(DEX_COLUMN_LABELS, key)));
+    }
+  } catch (error) {
+    console.warn("Saved Pokédex column preferences could not be read.", error);
+    showToast("Saved Pokédex columns could not be loaded.");
+  }
+}
+
+function persistHiddenDexColumns() {
+  try {
+    localStorage.setItem("pokebench-hidden-dex-columns-v1", JSON.stringify([...state.hiddenDexColumns]));
+  } catch (error) {
+    console.error("Pokédex column preferences could not be saved.", error);
+    showToast(`Pokédex columns could not be saved: ${error.message}`);
+  }
+}
+
+function visibleDexColumnCount() {
+  return Math.max(1, Object.keys(DEX_COLUMN_LABELS).length - state.hiddenDexColumns.size);
+}
+
+function applyDexColumnVisibility() {
+  $$(".dex-table [data-column]").forEach((cell) => {
+    cell.hidden = state.hiddenDexColumns.has(cell.dataset.column);
+  });
+  $$(".dex-table td[colspan]").forEach((cell) => {
+    cell.colSpan = visibleDexColumnCount();
+  });
+}
+
+function updateColumnVisibilityLabel() {
+  const count = state.hiddenDexColumns.size;
+  $("#column-visibility summary").textContent = count ? `Columns (${count} hidden)` : "Columns";
+}
+
+function initializeColumnVisibility() {
+  restoreHiddenDexColumns();
+  const options = $("#column-visibility-options");
+  options.innerHTML = Object.entries(DEX_COLUMN_LABELS).map(([key, label]) => {
+    const required = key === "name";
+    return `<label class="column-visibility-option"><input type="checkbox" data-column-visibility="${key}" ${!state.hiddenDexColumns.has(key) ? "checked" : ""} ${required ? "disabled" : ""}><span>${escapeHTML(label)}${required ? " (required)" : ""}</span></label>`;
+  }).join("");
+  options.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-column-visibility]");
+    if (!input) return;
+    const key = input.dataset.columnVisibility;
+    if (input.checked) state.hiddenDexColumns.delete(key);
+    else if (key !== "name") state.hiddenDexColumns.add(key);
+    else input.checked = true;
+    persistHiddenDexColumns();
+    applyDexColumnVisibility();
+    updateColumnVisibilityLabel();
+  });
+  applyDexColumnVisibility();
+  updateColumnVisibilityLabel();
+}
+
+function getColumnOptions(key) {
+  if (key === "types") return TYPE_NAMES;
+  const options = new Set();
+  for (const data of state.dexMetadata.values()) {
+    if (key === "abilities") data.abilities.forEach(({ name }) => options.add(name));
+    else if (key === "category") options.add(data.category);
+    else if (key === "region") {
+      if (data.region) options.add(data.region);
+      if (data.formName && data.formName !== "Default") options.add(data.formName);
+    } else if (key === "eggGroups") data.eggGroups.forEach((group) => options.add(group));
+  }
+  if (key === "category") ["Baby", "Legendary", "Mythical", "Standard"].forEach((value) => options.add(value));
+  return [...options].sort((a, b) => a.localeCompare(b));
+}
+
+function renderColumnMenu(key, anchor) {
+  const menu = $("#column-menu");
+  const filter = state.dexFilters[key] || {};
+  const label = DEX_COLUMN_LABELS[key] || key;
+  const numeric = NUMERIC_DEX_COLUMNS.has(key);
+  const checklist = CHECKLIST_DEX_COLUMNS.has(key);
+  const options = checklist ? getColumnOptions(key) : [];
+  const selected = new Set(filter.selectedValues || []);
+  const sortAscending = numeric ? "Smallest to largest" : "A to Z";
+  const sortDescending = numeric ? "Largest to smallest" : "Z to A";
+  const filterControls = checklist
+    ? `<label class="column-menu-field">Search options<input class="text-input" data-option-search type="search" value="${escapeHTML(filter.value || "")}" placeholder="Type to find options…"></label><div class="column-options">${options.map((option) => `<label class="column-option"><input type="checkbox" value="${escapeHTML(option)}" ${selected.has(option) ? "checked" : ""}><span>${escapeHTML(titleCase(option))}</span></label>`).join("")}<p class="column-options-empty" ${options.length ? "hidden" : ""}>Options appear as Pokédex entries load.</p></div><p class="column-menu-hint">Choose any values, or apply a typed search. Options are collected from loaded entries.</p>`
+    : `<label class="column-menu-field">Filter condition<select data-filter-operator>${(numeric ? NUMERIC_FILTER_OPERATORS : TEXT_FILTER_OPERATORS).map(([value, name]) => `<option value="${value}" ${filter.operator === value ? "selected" : ""}>${name}</option>`).join("")}</select></label><div class="column-filter-values"><input class="text-input" data-filter-value type="${numeric ? "number" : "text"}" ${numeric ? 'step="any"' : ""} value="${escapeHTML(filter.value || "")}" placeholder="${numeric ? "Value" : "Enter text"}" aria-label="${escapeHTML(label)} filter value"><input class="text-input" data-filter-value-to type="number" step="any" value="${escapeHTML(filter.valueTo || "")}" placeholder="And value" aria-label="${escapeHTML(label)} upper range value" ${filter.operator === "between" ? "" : "hidden"}></div>`;
+  menu.dataset.key = key;
+  menu.innerHTML = `<div class="column-menu-heading"><strong>${escapeHTML(label)}</strong><button type="button" class="icon-button" data-menu-close aria-label="Close column menu">×</button></div><div class="column-sort-actions"><button type="button" data-menu-sort="1">${sortAscending}</button><button type="button" data-menu-sort="-1">${sortDescending}</button></div><form data-column-filter><div class="column-menu-filter-heading">Filter</div>${filterControls}<div class="column-menu-actions"><button class="button button-quiet" type="button" data-menu-clear>Clear</button><button class="button button-primary" type="submit">Apply</button></div></form>`;
+  menu.hidden = false;
+  updateColumnFilterInputs();
+  const bounds = anchor.getBoundingClientRect();
+  const menuBounds = menu.getBoundingClientRect();
+  const left = Math.max(12, Math.min(bounds.left, window.innerWidth - menuBounds.width - 12));
+  const top = Math.max(12, Math.min(bounds.bottom + 6, window.innerHeight - menuBounds.height - 12));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  if (checklist) {
+    filterColumnOptions(filter.value || "");
+    $('[data-option-search]', menu).focus();
+  }
+  else $('[data-filter-value]', menu)?.focus();
+}
+
+function closeColumnMenu() {
+  $("#column-menu").hidden = true;
+}
+
+function updateDexHeaderIndicators() {
+  $$(".sort-button").forEach((button) => {
+    const key = button.dataset.sort;
+    $(".sort-indicator", button).textContent = key === state.sort.key ? (state.sort.direction === 1 ? "↑" : "↓") : "";
+    $(".filter-indicator", button).hidden = !state.dexFilters[key];
+  });
+}
+
+function setDexSort(key, direction) {
+  state.sort = { key, direction };
+  updateDexHeaderIndicators();
+  closeColumnMenu();
+  renderDexPage();
+}
+
+function updateColumnFilterInputs() {
+  const menu = $("#column-menu");
+  const operator = $("[data-filter-operator]", menu)?.value;
+  const isEmptyCondition = operator === "isBlank" || operator === "isNotBlank";
+  const firstValue = $("[data-filter-value]", menu);
+  const secondValue = $("[data-filter-value-to]", menu);
+  if (firstValue) firstValue.hidden = isEmptyCondition;
+  if (secondValue) secondValue.hidden = operator !== "between";
+}
+
+function filterColumnOptions(query) {
+  const normalized = query.trim().toLowerCase();
+  let visibleCount = 0;
+  const options = $$(".column-option", $("#column-menu"));
+  options.forEach((option) => {
+    const visible = option.textContent.toLowerCase().includes(normalized);
+    option.hidden = !visible;
+    if (visible) visibleCount += 1;
+  });
+  const empty = $(".column-options-empty", $("#column-menu"));
+  if (empty) {
+    empty.hidden = visibleCount > 0;
+    if (!visibleCount) empty.textContent = options.length ? "No matching options." : "Options appear as Pokédex entries load.";
+  }
+}
+
+function applyColumnFilter(event) {
+  event.preventDefault();
+  const menu = $("#column-menu");
+  const key = menu.dataset.key;
+  if (CHECKLIST_DEX_COLUMNS.has(key)) {
+    const selectedValues = $$('input[type="checkbox"]:checked', menu).map((input) => input.value);
+    const value = $("[data-option-search]", menu).value.trim();
+    if (selectedValues.length) state.dexFilters[key] = { selectedValues, value };
+    else if (value) state.dexFilters[key] = { operator: "contains", value };
+    else delete state.dexFilters[key];
+  } else {
+    const operator = $("[data-filter-operator]", menu).value;
+    const value = $("[data-filter-value]", menu)?.value.trim() || "";
+    const valueTo = $("[data-filter-value-to]", menu)?.value.trim() || "";
+    if (operator === "isBlank" || operator === "isNotBlank") state.dexFilters[key] = { operator };
+    else if (operator === "between" && (!value || !valueTo)) {
+      showToast("Enter both values for a between filter.");
+      return;
+    }
+    else if (value) state.dexFilters[key] = { operator, value, valueTo };
+    else delete state.dexFilters[key];
+  }
+  updateDexHeaderIndicators();
+  closeColumnMenu();
+  renderDexPage();
+}
+
+function clearColumnFilter() {
+  delete state.dexFilters[$("#column-menu").dataset.key];
+  updateDexHeaderIndicators();
+  closeColumnMenu();
+  renderDexPage();
+}
+
+function renderDexPage() {
+  const filtered = getFilteredCatalog();
+  const visibleColumnCount = visibleDexColumnCount();
+  const tbody = $("#dex-rows");
+  if (state.dexCatalogLoading) {
+    tbody.innerHTML = `<tr><td colspan="${visibleColumnCount}" class="empty-cell">Loading Pokédex catalog… ${state.dexCatalogProgress.toLocaleString()} entries received</td></tr>`;
+    $("#dex-status").textContent = `Loading Pokédex catalog… ${state.dexCatalogProgress.toLocaleString()} entries received`;
+    applyDexColumnVisibility();
+    return;
+  }
+  if (state.dexDetailsLoading) {
+    tbody.innerHTML = `<tr><td colspan="${visibleColumnCount}" class="empty-cell">Loading all Pokémon details: ${state.dexDetailProgress.toLocaleString()} / ${state.dex.length.toLocaleString()}…</td></tr>`;
+    $("#dex-status").textContent = `Loading Pokémon details: ${state.dexDetailProgress.toLocaleString()} / ${state.dex.length.toLocaleString()}${state.dexDetailFailures.size ? ` · ${state.dexDetailFailures.size} request(s) failed` : ""}`;
+    applyDexColumnVisibility();
+    return;
+  }
+  const rows = filtered.filter((entry) => {
+    const data = state.dexMetadata.get(entry.id);
+    if (!data) return false;
+    return Object.entries(state.dexFilters).every(([key, filter]) => matchesDexFilter(data, key, filter));
+  }).sort((a, b) => {
+    const av = sortValue(a, state.sort.key);
+    const bv = sortValue(b, state.sort.key);
+    const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+    return cmp * state.sort.direction;
+  });
+  const failureCount = state.dexDetailFailures.size;
+  const firstFailure = failureCount ? state.dexDetailFailures.values().next().value : null;
+  const errorRow = failureCount
+    ? `<tr><td colspan="${visibleColumnCount}" class="empty-cell error-text">Couldn't load details for ${failureCount} catalog entry(ies). ${escapeHTML(firstFailure.message)} Results may be incomplete.</td></tr>`
+    : "";
+  const pokemonRows = rows.map((entry) => {
+    const data = state.dexMetadata.get(entry.id);
+    const stats = data.stats;
+    const bst = Object.values(stats).reduce((sum, value) => sum + value, 0);
+    const expanded = state.expandedId === entry.id;
+    const movePreview = data.moves.slice(0, 20).map((move) => titleCase(move.name)).join(", ");
+    return `<tr data-detail-id="${entry.id}">
+      <td data-column="id">${String(data.speciesId).padStart(3, "0")}</td>
+      <td data-column="name" class="dex-name-cell">${pokemonImage(data.sprite, data.artwork, `${data.name} sprite`)}<span>${escapeHTML(data.name)}</span></td>
+      <td data-column="types">${typePills(data.types)}</td>
+      <td data-column="abilities" class="mini-abilities">${escapeHTML(data.abilities.map((ability) => ability.name).join(", "))}</td>
+      <td data-column="hp">${stats.hp ?? "—"}</td><td data-column="attack">${stats.attack ?? "—"}</td><td data-column="defense">${stats.defense ?? "—"}</td>
+      <td data-column="special-attack">${stats["special-attack"] ?? "—"}</td><td data-column="special-defense">${stats["special-defense"] ?? "—"}</td><td data-column="speed">${stats.speed ?? "—"}</td>
+      <td data-column="bst"><strong>${bst}</strong></td>
+      <td data-column="isMega">${data.isMega ? "Yes" : "No"}</td>
+      <td data-column="category">${escapeHTML(data.category)}</td>
+      <td data-column="region">${escapeHTML(data.region || (data.formName === "Default" ? "—" : data.formName))}</td>
+      <td data-column="weight">${(data.weight / 10).toFixed(1)} kg</td>
+      <td data-column="height">${(data.height / 10).toFixed(1)} m</td>
+      <td data-column="eggGroups">${escapeHTML(data.eggGroups.map(titleCase).join(", ") || "—")}</td>
+      <td data-column="generation">${data.generation}</td>
+      <td data-column="evolutionStage">${data.evolutionStage}</td>
+      <td data-column="previousEvolution">${escapeHTML(titleCase(data.previousEvolution) || "—")}</td>
+      <td data-column="evolvesInto">${escapeHTML(data.evolvesInto.map(titleCase).join(", ") || "—")}</td>
+      <td data-column="moves"><button class="text-button move-expand" data-expand-id="${entry.id}" aria-expanded="${expanded}">${expanded ? "Hide" : "Show"} moves</button></td></tr>
+      ${expanded ? `<tr class="expanded-moves"><td colspan="${visibleColumnCount}"><strong>Learnable in ${escapeHTML(titleCase(state.version))}</strong><p>${escapeHTML(movePreview || "No moves listed for this version.")}</p>${data.moves.length > 20 ? `<span class="muted">+ ${data.moves.length - 20} more · Open details for move effects and power</span>` : ""}</td></tr>` : ""}`;
+  }).join("");
+  const noMatches = rows.length ? "" : `<tr><td colspan="${visibleColumnCount}" class="empty-cell">No matching Pokémon.</td></tr>`;
+  tbody.innerHTML = `${errorRow}${pokemonRows}${noMatches}`;
+  applyDexColumnVisibility();
+  const activeFilters = Object.keys(state.dexFilters).length + ($("#dex-search").value.trim() ? 1 : 0) + ($("#generation-select").value !== "all" ? 1 : 0) + (state.hideSpecialPokemon ? 1 : 0);
+  $("#dex-status").textContent = `${rows.length.toLocaleString()} match(es) · ${filtered.length.toLocaleString()} entries in search scope · ${state.dex.length.toLocaleString()} total · ${activeFilters} filter(s) applied${state.hideSpecialPokemon ? " · special Pokémon hidden" : ""}${failureCount ? ` · ${failureCount} detail request(s) failed` : ""}`;
+}
+
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => toast.classList.remove("show"), 2300);
+}
+
+function persistTeam() {
+  const payload = {
+    size: state.teamSize,
+    teamLevel: state.teamLevel,
+    sharedLevel: state.sharedLevel,
+    version: state.version,
+    team: state.team,
+  };
+  try {
+    localStorage.setItem("pokebench-team-v1", JSON.stringify(payload));
+  } catch (error) {
+    console.error("Team could not be saved to browser storage.", error);
+    showToast(`Team could not be saved: ${error.message}`);
+  }
+}
+
+function restoreTeam() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("pokebench-team-v1") || "null");
+    if (!saved || typeof saved !== "object") return;
+    state.teamSize = Math.min(12, Math.max(1, Number(saved.size) || 6));
+    state.teamLevel = Math.min(100, Math.max(1, Number(saved.teamLevel) || 50));
+    state.sharedLevel = saved.sharedLevel !== false;
+    state.version = SUPPORTED_VERSIONS.has(saved.version) ? saved.version : state.version;
+    state.team = Array.isArray(saved.team) ? saved.team.slice(0, state.teamSize).map((member) => ({
+      id: Number(member.id),
+      level: Math.min(100, Math.max(1, Number(member.level) || 50)),
+      ability: typeof member.ability === "string" ? member.ability : "",
+      nature: typeof member.nature === "string" ? member.nature.toLowerCase() : "hardy",
+      evs: normalizeEvs(member.evs),
+      ivs: cleanStatValues(member.ivs, 31, 31),
+      moves: Array.from({ length: 4 }, (_, index) => Array.isArray(member.moves) && typeof member.moves[index] === "string" ? member.moves[index] : ""),
+    })).filter((member) => member.id > 0) : [];
+  } catch (error) {
+    console.warn("Saved team data could not be read.", error);
+    showToast("Saved team was invalid and has been ignored");
+  }
+  $("#team-size").value = state.teamSize;
+  $("#shared-level").value = state.teamLevel;
+  $("#shared-level-enabled").checked = state.sharedLevel;
+  $("#version-select").value = state.version;
+}
+
+function cleanStatValues(values, fallback, max) {
+  return Object.fromEntries(STAT_KEYS.map((key) => {
+    const raw = values?.[key] === undefined ? fallback : Number(values[key]);
+    const value = Number.isFinite(raw) ? Math.floor(raw) : fallback;
+    return [key, Math.min(max, Math.max(0, value))];
+  }));
+}
+
+function makeMember(id, data) {
+  return {
+    id,
+    level: state.teamLevel,
+    ability: data.abilities[0]?.name || "",
+    nature: "hardy",
+    evs: cleanStatValues({}, 0, 252),
+    ivs: cleanStatValues({}, 31, 31),
+    moves: Array(4).fill(""),
+  };
+}
+
+async function addToTeam(id) {
+  if (state.team.length >= state.teamSize) {
+    showToast(`Your team is full (${state.teamSize}). Increase its size to add more.`);
+    return;
+  }
+  if (state.team.some((member) => member.id === id)) {
+    showToast("That Pokémon is already on your team.");
+    return;
+  }
+  try {
+    const data = await loadPokemon(id);
+    state.team.push(makeMember(id, data));
+    persistTeam();
+    renderTeam();
+    showToast(`${titleCase(data.name)} added to your team`);
+  } catch (error) {
+    showToast(`Couldn't load Pokémon: ${error.message}`);
+  }
+}
+
+function calculateStats(data, member) {
+  const level = state.sharedLevel ? state.teamLevel : member.level;
+  return calculatePokemonStats(data.stats, member, level);
+}
+
+function movesForVersion(data) {
+  return data.moves;
+}
+
+async function loadTeamMembers() {
+  return Promise.all(state.team.map(async (member) => {
+    try { return { member, data: await loadPokemon(member.id) }; }
+    catch (error) { return { member, error }; }
+  }));
+}
+
+function renderTeam() {
+  const teamRenderId = ++state.teamRenderId;
+  const list = $("#team-list");
+  const count = $("#team-count");
+  const memberIds = new Set(state.team.map((member) => member.id));
+  state.expandedTeamMembers.forEach((id) => {
+    if (!memberIds.has(id)) state.expandedTeamMembers.delete(id);
+  });
+  count.textContent = `${state.team.length} / ${state.teamSize} Pokémon`;
+  $("#team-size").value = state.teamSize;
+  $("#shared-level").disabled = !state.sharedLevel;
+  if (!state.team.length) {
+    list.innerHTML = `<div class="empty-team"><div><div class="empty-icon">✳</div><strong>Your team is waiting to be built</strong><p class="muted">Search a Pokémon or browse the Pokédex to add your first member.</p></div></div>`;
+    renderCoverage([]);
+    return;
+  }
+  const pendingMembers = state.team.filter((member) => !state.listDetails.has(member.id)
+    && !state.teamLoading.has(member.id) && !state.teamLoadErrors.has(member.id));
+  if (pendingMembers.length) {
+    pendingMembers.forEach((member) => state.teamLoading.add(member.id));
+    list.innerHTML = state.team.map((member) => `<article class="team-card"><div class="team-card-head"><span class="${state.teamLoadErrors.has(member.id) ? "error-text" : "loading"}">${escapeHTML(state.teamLoadErrors.get(member.id)?.message || "Loading team member…")}</span></div></article>`).join("");
+    Promise.allSettled(pendingMembers.map((member) => loadPokemon(member.id))).then((results) => {
+      results.forEach((result, index) => {
+        const id = pendingMembers[index].id;
+        state.teamLoading.delete(id);
+        if (result.status === "rejected") state.teamLoadErrors.set(id, result.reason);
+        else state.teamLoadErrors.delete(id);
+      });
+      renderTeam();
+    });
+    return;
+  }
+  if (state.team.some((member) => !state.listDetails.has(member.id) && state.teamLoading.has(member.id))) {
+    list.innerHTML = state.team.map((member) => `<article class="team-card"><div class="team-card-head"><span class="loading">Loading team member…</span></div></article>`).join("");
+    return;
+  }
+  let removedMoves = false;
+  let resetSavedFields = false;
+  for (const member of state.team) {
+    const data = state.listDetails.get(member.id);
+    if (!data) continue;
+    if (!data.abilities.some((ability) => ability.name === member.ability)) {
+      member.ability = data.abilities[0]?.name || "";
+      resetSavedFields = true;
+    }
+    if (!NATURES.some(([name]) => name.toLowerCase() === member.nature)) {
+      member.nature = "hardy";
+      resetSavedFields = true;
+    }
+    const allowed = new Set(data.moves.map((move) => move.name));
+    const validMoves = member.moves.map((move) => move && allowed.has(move) ? move : "");
+    if (validMoves.some((move, index) => move !== member.moves[index])) {
+      member.moves = validMoves;
+      removedMoves = true;
+    }
+  }
+  if (removedMoves) {
+    persistTeam();
+    showToast("Moves unavailable in this version were removed");
+  }
+  if (resetSavedFields) {
+    persistTeam();
+    showToast("Unsupported saved ability or nature was reset");
+  }
+  list.innerHTML = state.team.map((member, index) => {
+    const data = state.listDetails.get(member.id);
+    if (!data) return `<article class="team-card"><div class="team-card-head"><span class="error-text">${escapeHTML(state.teamLoadErrors.get(member.id)?.message || "Pokémon data unavailable")}</span></div></article>`;
+    const availableMoves = movesForVersion(data);
+    const stats = calculateStats(data, member);
+    const evTotal = Object.values(member.evs).reduce((sum, value) => sum + value, 0);
+    const abilities = data.abilities.map((ability) => `<option value="${escapeHTML(ability.name)}" ${member.ability === ability.name ? "selected" : ""}>${escapeHTML(titleCase(ability.name))}${ability.hidden ? " · Hidden" : ""}</option>`).join("");
+    const moves = [0, 1, 2, 3].map((moveIndex) => {
+      const selected = member.moves[moveIndex] || "";
+      const options = availableMoves.map((move) => `<option value="${escapeHTML(move.name)}" ${selected === move.name ? "selected" : ""}>${escapeHTML(titleCase(move.name))}</option>`).join("");
+      return `<select class="move-select" data-field="move" data-index="${index}" data-move-index="${moveIndex}" aria-label="Move ${moveIndex + 1} for ${escapeHTML(data.name)}"><option value="">Choose move ${moveIndex + 1}</option>${options}</select><div class="move-effect" id="move-effect-${index}-${moveIndex}"></div>`;
+    }).join("");
+    const gen = generationForId(data.speciesId);
+    const historyWarning = gen < 3 ? `<p class="muted">Gen I–II used DVs/stat experience and had no natures; this planner currently shows modern EV/IV/nature math.</p>` : "";
+    const expanded = state.expandedTeamMembers.has(member.id);
+    const level = state.sharedLevel ? state.teamLevel : member.level;
+    return `<article class="team-card" data-member-id="${member.id}">
+      <div class="team-card-head">
+        <div class="team-pokemon">
+          <div class="sprite-wrap">${pokemonImage(data.sprite, data.artwork, `${data.name} sprite`)}</div>
+          <div><p class="pokemon-name">${escapeHTML(titleCase(data.name))}<span class="pokemon-number">#${String(data.speciesId).padStart(3, "0")}</span></p>${typePills(data.types)}</div>
+        </div>
+        <div class="team-quick-info" aria-label="Quick build summary">
+          <p class="quick-info-meta"><span>${escapeHTML(titleCase(member.ability))}</span><span>${escapeHTML(titleCase(member.nature))}</span><span>Lv ${level}</span></p>
+          <div class="calculated-stats">${STAT_KEYS.map((key) => `<span class="stat-chip">${STAT_LABELS[key]} <strong>${stats[key]}</strong></span>`).join("")}</div>
+        </div>
+        <div class="card-actions">
+          <button class="details-toggle" type="button" data-action="toggle-details" data-index="${index}" aria-expanded="${expanded}" aria-controls="team-details-${member.id}">${expanded ? "Hide details ↑" : "Configure ↓"}</button>
+          <button class="icon-button" data-action="details" data-index="${index}" title="Open details" aria-label="Open ${escapeHTML(data.name)} details">↗</button>
+          <button class="icon-button danger" data-action="remove" data-index="${index}" title="Remove from team" aria-label="Remove ${escapeHTML(data.name)}">×</button>
+        </div>
+      </div>
+      <div class="team-card-body" id="team-details-${member.id}" ${expanded ? "" : "hidden"}>
+        <div class="set-column">
+          <label class="set-label">Nature</label>
+          <select class="set-select" data-field="nature" data-index="${index}" aria-label="Nature for ${escapeHTML(data.name)}" ${gen < 3 ? "disabled" : ""}>${NATURES.map(([name, up, down]) => `<option value="${name.toLowerCase()}" ${member.nature === name.toLowerCase() ? "selected" : ""}>${name}${up ? ` (+${STAT_LABELS[up]}, −${STAT_LABELS[down]})` : ""}</option>`).join("")}</select>
+          ${state.sharedLevel ? "" : `<label class="set-label">Level</label><input class="set-number" type="number" min="1" max="100" value="${member.level}" data-field="level" data-index="${index}" aria-label="Level for ${escapeHTML(data.name)}">`}
+          <label class="set-label">EVs <span>(${evTotal} / 510 total · 252 max/stat)</span></label>
+          ${renderStatInputs(index, "evs", member.evs, 252)}
+          <label class="set-label">IVs <span>(max 31)</span></label>
+          ${renderStatInputs(index, "ivs", member.ivs, 31)}
+          ${historyWarning}
+        </div>
+        <div class="set-column">
+          <label class="set-label">Ability</label>
+          <select class="set-select" data-field="ability" data-index="${index}" aria-label="Ability for ${escapeHTML(data.name)}">${abilities}</select>
+          <div class="ability-effect" id="ability-effect-${index}"></div>
+          <label class="set-label">Moves · ${escapeHTML(titleCase(state.version))}</label>
+          ${moves || '<p class="muted">No learnable moves for this version.</p>'}
+        </div>
+      </div>
+    </article>`;
+  }).join("");
+  loadTeamMembers().then((items) => {
+    if (teamRenderId === state.teamRenderId) renderCoverage(items.filter((item) => item.data).map((item) => ({ member: item.member, data: item.data })));
+  });
+  const selectedMoves = state.team.flatMap((member, index) => member.moves
+    .map((move, moveIndex) => move ? { index, moveIndex, move } : null)
+    .filter(Boolean));
+  mapWithLimit(selectedMoves, 6, async ({ index, moveIndex, move }) => {
+    try { await renderSelectedMoveInfo(index, moveIndex, move); }
+    catch (error) { showToast(`Move details unavailable: ${error.message}`); }
+  });
+  mapWithLimit(state.team.map((member, index) => ({ index, member })), 4, async ({ index }) => {
+    try { await renderSelectedAbilityInfo(index); }
+    catch (error) { showToast(`Ability details unavailable: ${error.message}`); }
+  });
+}
+
+function renderStatInputs(index, kind, values, max) {
+  return `<div class="stat-inputs">${STAT_KEYS.map((key) => `<label>${STAT_LABELS[key]}<input type="number" min="0" max="${max}" step="1" value="${values[key] ?? (kind === "ivs" ? 31 : 0)}" data-field="${kind}" data-stat="${key}" data-index="${index}" aria-label="${kind.toUpperCase()} ${STAT_LABELS[key]}"></label>`).join("")}</div>`;
+}
+
+function renderCoverage(team) {
+  const coverageRunId = ++state.coverageRunId;
+  const defensive = $("#defensive-coverage");
+  const offensive = $("#offensive-coverage");
+  if (!team.length) {
+    defensive.innerHTML = `<p class="coverage-heading">Defensive matchup</p><p class="offensive-empty">Add Pokémon to see team weaknesses and resistances.</p>`;
+    offensive.innerHTML = `<p class="coverage-heading">Offensive move coverage</p><p class="offensive-empty">Choose attacking moves to see what they hit super effectively.</p>`;
+    return;
+  }
+  const defenders = team.map(({ data }) => data.types);
+  const matchups = TYPE_NAMES.map((attackType) => {
+    const values = defenders.map((types) => typeEffectiveness(attackType, types));
+    return {
+      type: attackType,
+      weak: values.filter((value) => value > 1).length,
+      resist: values.filter((value) => value > 0 && value < 1).length,
+      immune: values.filter((value) => value === 0).length,
+    };
+  });
+  const matchupGroups = [
+    { key: "weak", label: "Weak to", className: "weak" },
+    { key: "resist", label: "Resists", className: "resist" },
+    { key: "immune", label: "Immune to", className: "immune" },
+  ];
+  defensive.innerHTML = `<div class="coverage-heading"><span>Defensive matchup</span><span>${team.length} Pokémon</span></div><p class="coverage-note">Pokémon affected by each type. Modern type chart; historical type-chart differences and battle modifiers are not applied.</p><div class="defensive-matchups">${matchupGroups.map(({ key, label, className }) => {
+    const entries = matchups.filter((matchup) => matchup[key] > 0);
+    return `<section class="matchup-category ${className}"><h3>${label}</h3><div class="matchup-types">${entries.length ? entries.map(({ type, [key]: count }) => `<span class="matchup-type" aria-label="${count} Pokémon ${label.toLowerCase()} ${escapeHTML(type)}"><span class="type-pill" style="--type-color:${TYPE_COLORS[type]}">${escapeHTML(type)}</span><b>${count}</b></span>`).join("") : `<span class="matchup-empty">None</span>`}</div></section>`;
+  }).join("")}</div>`;
+  const selectedMoveNames = new Set(team.flatMap(({ member }) => member.moves.filter(Boolean)));
+  const moveEntries = team.flatMap(({ member, data }) => member.moves.filter(Boolean).map((name) => {
+    const move = data.moves.find((candidate) => candidate.name === name);
+    return move ? { ...move, pokemon: data.name } : null;
+  })).filter(Boolean);
+  const moveTypes = new Map();
+  const uniqueMoves = [...new Map(moveEntries.map((move) => [move.name, move])).values()];
+  mapWithLimit(uniqueMoves, 6, async (move) => {
+    try {
+      const details = await getJSON(move.url);
+      if (coverageRunId !== state.coverageRunId || !selectedMoveNames.has(move.name)) return;
+      moveTypes.set(move.name, details.damage_class.name === "status" ? "" : details.type.name);
+      renderOffensiveCoverage(moveTypes);
+    } catch (error) {
+      if (coverageRunId !== state.coverageRunId) return;
+      moveTypes.set(move.name, "");
+      renderOffensiveCoverage(moveTypes);
+      showToast(`Coverage unavailable for ${titleCase(move.name)}: ${error.message}`);
+    }
+  }).then(() => {
+    if (coverageRunId === state.coverageRunId) renderOffensiveCoverage(moveTypes, selectedMoveNames.size);
+  });
+  renderOffensiveCoverage(moveTypes, selectedMoveNames.size);
+}
+
+function renderOffensiveCoverage(moveTypes, selectedCount = null) {
+  const teamSelectedCount = new Set(state.team.flatMap((member) => member.moves.filter(Boolean))).size;
+  if (selectedCount === null) selectedCount = teamSelectedCount;
+  const uniqueTypes = [...new Set([...moveTypes.values()].filter(Boolean))];
+  if (!selectedCount) {
+    $("#offensive-coverage").innerHTML = `<div class="coverage-heading">Offensive move coverage</div><p class="offensive-empty">Choose attacking moves to see what they hit super effectively.</p>`;
+    return;
+  }
+  const covered = TYPE_NAMES.filter((defending) => uniqueTypes.some((attacking) => typeEffectiveness(attacking, [defending]) > 1));
+  const moveDataComplete = moveTypes.size >= selectedCount;
+  const detail = uniqueTypes.length
+    ? `${covered.length} / 18 defending types hit super effectively`
+    : moveDataComplete
+      ? "No selected attacking moves provide type coverage; status moves are excluded."
+      : "Reading selected move data…";
+  const attackTypes = [...moveTypes.values()].filter(Boolean);
+  const resistanceCounts = TYPE_NAMES.map((defending) => ({
+    type: defending,
+    resisted: attackTypes.filter((attacking) => {
+      const effectiveness = typeEffectiveness(attacking, [defending]);
+      return effectiveness > 0 && effectiveness < 1;
+    }).length,
+    immune: attackTypes.filter((attacking) => typeEffectiveness(attacking, [defending]) === 0).length,
+  }));
+  const mostResisted = Math.max(0, ...resistanceCounts.map(({ resisted }) => resisted));
+  const mostResistantTypes = resistanceCounts.filter(({ resisted }) => resisted === mostResisted && resisted > 0);
+  const immuneTypes = resistanceCounts.filter(({ immune }) => immune > 0);
+  const matchupSummary = !moveDataComplete
+    ? `<p class="offensive-empty">Calculating move matchups…</p>`
+    : !attackTypes.length
+      ? `<p class="offensive-empty">No selected damaging moves to compare.</p>`
+      : `<div class="resistance-group"><span class="resistance-label">Resists the most</span><div class="resistance-types">${mostResistantTypes.length ? mostResistantTypes.map(({ type, resisted }) => `<span class="resistance-result"><span class="type-pill" style="--type-color:${TYPE_COLORS[type]}">${escapeHTML(type)}</span><b>${resisted} / ${attackTypes.length} moves resisted</b></span>`).join("") : `<span class="offensive-empty">No type resists the selected moves.</span>`}</div></div><div class="resistance-group"><span class="resistance-label">Immune to</span><div class="resistance-types">${immuneTypes.length ? immuneTypes.map(({ type, immune }) => `<span class="resistance-result"><span class="type-pill" style="--type-color:${TYPE_COLORS[type]}">${escapeHTML(type)}</span><b>${immune} ${immune === 1 ? "move" : "moves"}</b></span>`).join("") : `<span class="offensive-empty">No immunities.</span>`}</div></div>`;
+  $("#offensive-coverage").innerHTML = `<div class="coverage-heading"><span>Offensive move coverage</span><span>${uniqueTypes.length} move type${uniqueTypes.length === 1 ? "" : "s"}</span></div><div class="offensive-list">${uniqueTypes.length ? uniqueTypes.map((type) => `<span class="type-pill" style="--type-color:${TYPE_COLORS[type]}">${escapeHTML(type)}</span>`).join("") : `<span class="offensive-empty">${escapeHTML(detail)}</span>`}</div><p class="muted">${uniqueTypes.length ? escapeHTML(detail) : ""}</p><div class="offensive-resistance">${matchupSummary}</div>`;
+}
+
+async function renderSelectedMoveInfo(index, moveIndex, moveName) {
+  const member = state.team[index];
+  if (!member) return;
+  const data = await loadPokemon(member.id);
+  if (state.team[index] !== member) return;
+  const move = data.moves.find((item) => item.name === moveName);
+  if (!move) return;
+  const detail = await getJSON(move.url);
+  if (state.team[index] !== member) return;
+  const effect = detail.effect_entries?.find((entry) => entry.language.name === "en")?.short_effect
+    || detail.effect_entries?.find((entry) => entry.language.name === "en")?.effect
+    || "No English effect description available.";
+  const target = $(`#move-effect-${index}-${moveIndex}`);
+  if (!target || member.moves[moveIndex] !== moveName) return;
+  target.innerHTML = `<div class="move-detail"><strong>${escapeHTML(titleCase(moveName))} · ${escapeHTML(detail.power ?? "—")} power · ${escapeHTML(detail.accuracy ?? "—")}% acc</strong><p>${escapeHTML(effect.replace(/\$effect_chance/g, detail.effect_chance ?? ""))}</p></div>`;
+}
+
+async function renderSelectedAbilityInfo(index) {
+  const member = state.team[index];
+  if (!member) return;
+  const data = await loadPokemon(member.id);
+  if (state.team[index] !== member) return;
+  const ability = data.abilities.find((item) => item.name === member.ability);
+  if (!ability) return;
+  const details = await getJSON(ability.url);
+  if (state.team[index] !== member) return;
+  const description = details.effect_entries?.find((entry) => entry.language.name === "en")?.short_effect
+    || details.flavor_text_entries?.find((entry) => entry.language.name === "en")?.flavor_text
+    || "No English description available.";
+  const target = $(`#ability-effect-${index}`);
+  if (target && member.ability === ability.name) target.innerHTML = `<p class="muted">${escapeHTML(description.replace(/\n|\f/g, " "))}</p>`;
+}
+
+async function openPokemonDetails(id) {
+  const dialog = $("#pokemon-dialog");
+  const content = $("#pokemon-detail");
+  content.innerHTML = `<div class="detail-content"><p class="loading">Loading Pokémon details…</p></div>`;
+  if (!dialog.open) dialog.showModal();
+  try {
+    const data = await loadDexMetadata(id);
+    const species = await getJSON(data.speciesUrl);
+    const genus = species.genera?.find((entry) => entry.language.name === "en")?.genus || "Pokémon";
+    const eggs = species.egg_groups.map((group) => titleCase(group.name)).join(", ") || "Unknown";
+    const varieties = species.varieties.map((entry) => titleCase(entry.pokemon.name)).join(", ");
+    const category = data.isMega ? "Mega form" : data.region ? `${data.region} regional form` : data.category;
+    const statEntries = STAT_KEYS.map((key) => `<div class="detail-stat"><span>${STAT_LABELS[key]}</span><b>${data.stats[key] ?? "—"}</b></div>`).join("");
+    const bst = Object.values(data.stats).reduce((sum, value) => sum + value, 0);
+    const abilityMarkup = data.abilities.map((ability) => `<div class="ability-detail" data-ability-url="${escapeHTML(ability.url)}"><strong>${escapeHTML(titleCase(ability.name))}${ability.hidden ? " · Hidden" : ""}</strong><p class="loading">Loading ability description…</p></div>`).join("");
+    const moves = data.moves.slice(0, 36);
+    const modal = `<div class="detail-content">
+      <div class="detail-head"><div class="sprite-wrap">${pokemonImage(data.artwork, data.sprite, `${data.name} artwork`)}</div>
+        <div><p class="eyebrow">${escapeHTML(genus)}</p><h2 class="detail-title">${escapeHTML(titleCase(data.name))}</h2>${typePills(data.types)}<p class="detail-meta">#${String(data.speciesId).padStart(3, "0")} · Generation ${data.generation} · ${escapeHTML(category)} · ${(data.height / 10).toFixed(1)} m · ${(data.weight / 10).toFixed(1)} kg · Eggs: ${escapeHTML(eggs)}</p></div>
+        <button class="icon-button detail-close" data-action="close-detail" aria-label="Close details">×</button>
+      </div>
+      <section class="detail-section"><h3>Forms</h3><p class="muted">${escapeHTML(varieties || titleCase(data.name))}</p></section>
+      <section class="detail-section"><h3>Base stats · BST ${bst}</h3><div class="detail-stats">${statEntries}<div class="detail-stat total"><span>BST</span><b>${bst}</b></div></div></section>
+      <section class="detail-section"><h3>Abilities</h3>${abilityMarkup}</section>
+      <section class="detail-section"><h3>Learnable moves · ${escapeHTML(titleCase(state.version))}</h3><p class="muted">Showing up to 36 moves available in the selected version. Open each Pokémon in your team to choose four moves.</p><div class="moves-list">${moves.length ? moves.map((move) => `<div class="move-detail" data-move-url="${escapeHTML(move.url)}"><strong>${escapeHTML(titleCase(move.name))}</strong><div class="move-tags"><span>${escapeHTML(move.versions.map((item) => `${titleCase(item.method)}${item.level ? ` Lv. ${item.level}` : ""}`).join(" · "))}</span></div><p class="loading">Loading move details…</p></div>`).join("") : '<p class="muted">No moves listed for this version.</p>'}</div></section>
+      <section class="detail-section"><h3>Evolution · stage ${data.evolutionStage}</h3><p class="muted">Previous: ${escapeHTML(titleCase(data.previousEvolution) || "None")} · Evolves into: ${escapeHTML(data.evolvesInto.map(titleCase).join(", ") || "None")}</p><div id="evolution-chain" class="evolution-chain">Loading evolution line…</div></section>
+    </div>`;
+    content.innerHTML = modal;
+    loadDetailDescriptions();
+    loadEvolution(data, species).catch((error) => {
+      const chain = $("#evolution-chain");
+      if (chain) chain.textContent = `Evolution data unavailable: ${error.message}`;
+    });
+  } catch (error) {
+    content.innerHTML = `<div class="detail-content"><button class="icon-button detail-close" data-action="close-detail">×</button><p class="error-text">Couldn't load this Pokémon: ${escapeHTML(error.message)}</p></div>`;
+  }
+}
+
+async function loadDetailDescriptions() {
+  const abilities = $$("[data-ability-url]");
+  const moves = $$("[data-move-url]");
+  await Promise.all([
+    mapWithLimit(abilities, 4, async (item) => {
+      try {
+        const data = await getJSON(item.dataset.abilityUrl);
+        const description = data.effect_entries?.find((entry) => entry.language.name === "en")?.short_effect
+          || data.flavor_text_entries?.find((entry) => entry.language.name === "en")?.flavor_text
+          || "No English description available.";
+        const paragraph = $("p", item);
+        if (paragraph) { paragraph.className = ""; paragraph.textContent = description.replace(/\n|\f/g, " "); }
+      } catch (error) {
+        const paragraph = $("p", item);
+        if (paragraph) { paragraph.className = "error-text"; paragraph.textContent = `Ability description unavailable: ${error.message}`; }
+      }
+    }),
+    mapWithLimit(moves, 6, async (item) => {
+      try {
+        const data = await getJSON(item.dataset.moveUrl);
+        const effect = data.effect_entries?.find((entry) => entry.language.name === "en")?.short_effect
+          || data.effect_entries?.find((entry) => entry.language.name === "en")?.effect
+          || "No English effect description available.";
+        const power = $(".move-detail > strong", item);
+        if (power) power.textContent = `${titleCase(data.name)} · ${data.power ?? "—"} power · ${data.accuracy ?? "—"}% accuracy`;
+        const paragraph = $("p", item);
+        if (paragraph) { paragraph.className = ""; paragraph.textContent = effect.replace(/\$effect_chance/g, data.effect_chance ?? ""); }
+        const tags = $(".move-tags", item);
+        if (tags) tags.insertAdjacentHTML("beforeend", `<span class="type-pill" style="--type-color:${TYPE_COLORS[data.type.name] || "#8793a7"}">${escapeHTML(data.type.name)}</span>`);
+      } catch (error) {
+        const paragraph = $("p", item);
+        if (paragraph) { paragraph.className = "error-text"; paragraph.textContent = `Move details unavailable: ${error.message}`; }
+      }
+    }),
+  ]);
+}
+
+async function loadEvolution(data, species) {
+  const chainData = await getJSON(species.evolution_chain.url);
+  const names = [];
+  function collect(node) {
+    names.push(node.species.name);
+    node.evolves_to.forEach(collect);
+  }
+  collect(chainData.chain);
+  const target = $("#evolution-chain");
+  if (target) target.textContent = names.map(titleCase).join(" → ") || "No evolution data.";
+}
+
+function renderSearchResults(query) {
+  const results = $("#add-results");
+  if (!query.trim() || !state.dex.length) { results.innerHTML = ""; return; }
+  const search = query.trim().toLowerCase();
+  const matches = state.dex.filter((entry) => entry.name.includes(search) || String(entry.id) === search.replace(/^#/, "")).slice(0, 6);
+  results.innerHTML = matches.map((entry) => `<button class="search-result" type="button" role="option" data-select-id="${entry.id}">${pokemonImage(spriteUrl(entry.id), artworkUrl(entry.id), `${entry.name} sprite`)}<span>${escapeHTML(titleCase(entry.name))}</span><small>#${String(entry.id).padStart(3, "0")}</small></button>`).join("")
+    || `<p class="muted">No Pokémon match “${escapeHTML(query)}”.</p>`;
+}
+
+function submitTeamSearch() {
+  const input = $("#add-search");
+  const query = input.value.trim().toLowerCase();
+  if (!query) {
+    showToast("Enter a Pokémon name or National Dex number.");
+    input.focus();
+    return;
+  }
+  const normalizedQuery = query.replace(/^#/, "");
+  const exactMatch = state.dex.find((entry) => entry.name.toLowerCase() === query || String(entry.id) === normalizedQuery);
+  const matches = exactMatch ? [exactMatch] : state.dex.filter((entry) => entry.name.includes(query));
+  if (matches.length !== 1) {
+    renderSearchResults(input.value);
+    showToast(matches.length ? "Choose a Pokémon suggestion, then add it." : "No Pokémon match that search.");
+    return;
+  }
+  addToTeam(matches[0].id);
+  input.value = "";
+  $("#add-results").innerHTML = "";
+}
+
+function switchView(view) {
+  $$(".tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === view));
+  $$(".view").forEach((section) => section.classList.toggle("active", section.id === `${view}-view`));
+  if (view === "pokedex") renderDexPage();
+}
+
+function handleTeamChange(event) {
+  const control = event.target.closest("[data-field]");
+  if (!control) return;
+  const index = Number(control.dataset.index);
+  const member = state.team[index];
+  if (!member) return;
+  const field = control.dataset.field;
+  if (field === "move") {
+    const moveIndex = Number(control.dataset.moveIndex);
+    member.moves[moveIndex] = control.value;
+    renderTeam();
+    persistTeam();
+    return;
+  }
+  if (field === "evs" || field === "ivs") {
+    const max = field === "evs" ? Math.min(252, 510 - Object.entries(member.evs).reduce((total, [key, value]) => total + (key === control.dataset.stat ? 0 : value), 0)) : 31;
+    const parsed = Number(control.value);
+    member[field][control.dataset.stat] = Math.min(max, Math.max(0, Number.isFinite(parsed) ? parsed : 0));
+  } else if (field === "level") member.level = Math.min(100, Math.max(1, Number(control.value) || 50));
+  else if (field === "ability" || field === "nature") member[field] = control.value;
+  renderTeam();
+  persistTeam();
+}
+
+function initializeEvents() {
+  document.addEventListener("error", handlePokemonImageError, true);
+  $$(".tab").forEach((tab) => tab.addEventListener("click", () => switchView(tab.dataset.view)));
+  $$("[data-open-pokedex]").forEach((button) => button.addEventListener("click", () => switchView("pokedex")));
+  initializeColumnVisibility();
+  $("#version-select").addEventListener("change", (event) => {
+    state.version = event.target.value;
+    state.listDetails.clear();
+    state.dexMetadata.clear();
+    state.teamLoadErrors.clear();
+    renderTeam();
+    if (!state.dexCatalogLoading) {
+      if (state.dexDetailsLoading) {
+        state.dexDetailFailures.clear();
+        state.dexDetailProgress = 0;
+        renderDexPage();
+      } else loadAllDexMetadata();
+    }
+    persistTeam();
+  });
+  $("#generation-select").addEventListener("change", () => { state.generation = $("#generation-select").value; renderDexPage(); });
+  $("#dex-search").addEventListener("input", renderDexPage);
+  const specialToggle = $("#hide-special-pokemon");
+  if (specialToggle) {
+    specialToggle.checked = state.hideSpecialPokemon;
+    specialToggle.addEventListener("change", () => {
+      state.hideSpecialPokemon = specialToggle.checked;
+      renderDexPage();
+    });
+  }
+  $(".dex-table thead").addEventListener("click", (event) => {
+    const button = event.target.closest(".sort-button");
+    if (button) renderColumnMenu(button.dataset.sort, button);
+  });
+  $("#column-menu").addEventListener("click", (event) => {
+    if (event.target.closest("[data-menu-close]")) closeColumnMenu();
+    else if (event.target.closest("[data-menu-clear]")) clearColumnFilter();
+    else {
+      const sortButton = event.target.closest("[data-menu-sort]");
+      if (sortButton) setDexSort($("#column-menu").dataset.key, Number(sortButton.dataset.menuSort));
+    }
+  });
+  $("#column-menu").addEventListener("submit", applyColumnFilter);
+  $("#column-menu").addEventListener("change", (event) => {
+    if (event.target.matches("[data-filter-operator]")) updateColumnFilterInputs();
+  });
+  $("#column-menu").addEventListener("input", (event) => {
+    if (event.target.matches("[data-option-search]")) filterColumnOptions(event.target.value);
+  });
+  document.addEventListener("click", (event) => {
+    if ($("#column-menu").hidden || $("#column-menu").contains(event.target) || event.target.closest(".sort-button")) return;
+    closeColumnMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeColumnMenu();
+  });
+  updateDexHeaderIndicators();
+  $("#dex-rows").addEventListener("click", (event) => {
+    const expand = event.target.closest("[data-expand-id]");
+    if (expand) {
+      const id = Number(expand.dataset.expandId);
+      state.expandedId = state.expandedId === id ? null : id;
+      renderDexPage();
+      return;
+    }
+    const row = event.target.closest("[data-detail-id]");
+    if (row) openPokemonDetails(Number(row.dataset.detailId));
+  });
+  $("#add-search").addEventListener("input", (event) => renderSearchResults(event.target.value));
+  $("#add-team-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitTeamSearch();
+  });
+  $("#add-results").addEventListener("click", (event) => {
+    const result = event.target.closest("[data-select-id]");
+    if (!result) return;
+    const pokemon = state.dex.find((entry) => entry.id === Number(result.dataset.selectId));
+    if (!pokemon) return;
+    $("#add-search").value = pokemon.name;
+    $("#add-results").innerHTML = "";
+    $("#add-search").focus();
+  });
+  $("#team-list").addEventListener("change", handleTeamChange);
+  $("#team-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action]");
+    if (!button) return;
+    const index = Number(button.dataset.index);
+    if (button.dataset.action === "remove") {
+      state.expandedTeamMembers.delete(state.team[index]?.id);
+      state.team.splice(index, 1);
+      renderTeam();
+      persistTeam();
+    } else if (button.dataset.action === "toggle-details") {
+      const memberId = state.team[index]?.id;
+      if (memberId === undefined) return;
+      if (state.expandedTeamMembers.has(memberId)) state.expandedTeamMembers.delete(memberId);
+      else state.expandedTeamMembers.add(memberId);
+      renderTeam();
+    } else if (button.dataset.action === "details") openPokemonDetails(state.team[index].id);
+  });
+  $("#team-size").addEventListener("change", (event) => {
+    state.teamSize = Math.min(12, Math.max(1, Number(event.target.value) || 6));
+    if (state.team.length > state.teamSize) {
+      state.team.length = state.teamSize;
+      showToast(`Team trimmed to ${state.teamSize} members`);
+    }
+    renderTeam();
+    persistTeam();
+  });
+  $("#shared-level-enabled").addEventListener("change", (event) => {
+    const wasShared = state.sharedLevel;
+    state.sharedLevel = event.target.checked;
+    if (wasShared && !state.sharedLevel) state.team.forEach((member) => { member.level = state.teamLevel; });
+    renderTeam();
+    persistTeam();
+  });
+  $("#shared-level").addEventListener("change", (event) => {
+    state.teamLevel = Math.min(100, Math.max(1, Number(event.target.value) || 50));
+    renderTeam();
+    persistTeam();
+  });
+  $("#clear-team").addEventListener("click", () => {
+    if (!state.team.length) return;
+    state.team = [];
+    state.expandedTeamMembers.clear();
+    renderTeam();
+    persistTeam();
+    showToast("Team cleared");
+  });
+  $("#pokemon-dialog").addEventListener("click", (event) => {
+    if (event.target === $("#pokemon-dialog") || event.target.closest('[data-action="close-detail"]')) $("#pokemon-dialog").close();
+  });
+}
+
+restoreTeam();
+initializeEvents();
+loadCatalog();

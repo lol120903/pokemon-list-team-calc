@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111827" />
+    <meta
+      name="description"
+      content="Build Pokémon teams and explore a version-aware Pokédex."
+    />
+    <title>Pokébench — Team Builder</title>
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Pokébench home">
+        <span class="brand-mark">P</span>
+        <span>pokébench</span>
+      </a>
+      <nav class="tabs" aria-label="Main navigation">
+        <button class="tab active" data-view="builder">Team builder</button>
+        <button class="tab" data-view="pokedex">Pokédex</button>
+      </nav>
+    </header>
+
+    <main class="mx-auto w-full max-w-[1440px] px-4 py-8 md:px-8 md:py-10">
+      <section id="builder-view" class="view active" aria-labelledby="builder-title">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">Plan your next battle</p>
+            <h1 id="builder-title">Team builder</h1>
+          </div>
+        </div>
+
+        <div class="builder-layout">
+          <section class="team-section panel" aria-label="Your team">
+            <div class="section-heading">
+              <div>
+                <h2>Your team</h2>
+                <div class="team-count-row">
+                  <p id="team-count" class="muted">0 / 6 Pokémon</p>
+                  <div class="team-size-control">
+                    <label for="team-size">Team size</label>
+                    <input id="team-size" type="number" min="1" max="12" value="6" />
+                  </div>
+                </div>
+              </div>
+              <button id="clear-team" class="button button-quiet" type="button">Clear team</button>
+            </div>
+            <div class="team-level-row">
+              <label class="check-label">
+                <input id="shared-level-enabled" type="checkbox" checked />
+                Use one level for the whole team
+              </label>
+              <label class="inline-number">
+                <span>Team level</span>
+                <input id="shared-level" type="number" min="1" max="100" value="50" />
+              </label>
+            </div>
+            <div id="team-list" class="team-list"></div>
+            <div class="learnset-row">
+              <span class="muted">Move learnset</span>
+              <label class="version-control">
+                <span>Version</span>
+                <select id="version-select" aria-label="Learnset generation">
+                  <option value="red-blue">Gen 1 · Red / Blue</option>
+                  <option value="gold-silver">Gen 2 · Gold / Silver</option>
+                  <option value="ruby-sapphire">Gen 3 · Ruby / Sapphire</option>
+                  <option value="diamond-pearl">Gen 4 · Diamond / Pearl</option>
+                  <option value="black-white">Gen 5 · Black / White</option>
+                  <option value="x-y">Gen 6 · X / Y</option>
+                  <option value="sun-moon">Gen 7 · Sun / Moon</option>
+                  <option value="sword-shield">Gen 8 · Sword / Shield</option>
+                  <option value="scarlet-violet" selected>Gen 9 · Scarlet / Violet</option>
+                </select>
+              </label>
+            </div>
+            <form id="add-team-form" class="team-add-form">
+              <label class="field-label" for="add-search">Add a Pokémon</label>
+              <div class="team-add-controls">
+                <input id="add-search" class="text-input" type="text" placeholder="Search species or form..." autocomplete="off" aria-controls="add-results" />
+                <button class="button button-primary" type="submit">Add Pokémon</button>
+              </div>
+              <div id="add-results" class="search-results" role="listbox" aria-label="Pokémon suggestions"></div>
+              <button class="text-button" type="button" data-open-pokedex>Browse the Pokédex →</button>
+            </form>
+          </section>
+
+          <aside class="analysis-column">
+            <section class="panel coverage-panel">
+              <div class="section-heading">
+                <div>
+                  <h2>Coverage</h2>
+                  <p class="muted">Based on your team's types and selected moves</p>
+                </div>
+              </div>
+              <div id="defensive-coverage"></div>
+              <div class="coverage-divider"></div>
+              <div id="offensive-coverage"></div>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <section id="pokedex-view" class="view" aria-labelledby="pokedex-title">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">Explore species, forms, and battle data</p>
+            <h1 id="pokedex-title">Pokédex</h1>
+          </div>
+          <label class="generation-select">
+            <span>Generation</span>
+            <select id="generation-select">
+              <option value="all">All generations</option>
+              <option value="1">Generation 1</option>
+              <option value="2">Generation 2</option>
+              <option value="3">Generation 3</option>
+              <option value="4">Generation 4</option>
+              <option value="5">Generation 5</option>
+              <option value="6">Generation 6</option>
+              <option value="7">Generation 7</option>
+              <option value="8">Generation 8</option>
+              <option value="9">Generation 9</option>
+            </select>
+          </label>
+        </div>
+
+        <section class="panel dex-panel" aria-label="Pokémon list">
+          <div class="dex-toolbar">
+            <label class="search-wrap">
+              <span class="sr-only">Search Pokémon</span>
+              <input id="dex-search" class="text-input" type="search" placeholder="Search name or National Dex number" />
+            </label>
+            <label class="toggle-field dex-toggle" for="hide-special-pokemon">
+              <input id="hide-special-pokemon" type="checkbox" checked>
+              <span>Hide special Pokémon</span>
+            </label>
+            <details id="column-visibility" class="column-visibility">
+              <summary class="button button-quiet">Columns</summary>
+              <div id="column-visibility-options" class="column-visibility-menu"></div>
+            </details>
+          </div>
+          <p id="dex-status" class="muted status-line" aria-live="polite">Loading Pokédex…</p>
+          <div class="table-scroll">
+            <table class="dex-table">
+              <thead>
+                <tr>
+                <th data-column="id"><button data-sort="id" class="sort-button"># <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="name"><button data-sort="name" class="sort-button">Pokémon <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="types"><button data-sort="types" class="sort-button">Type <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="abilities"><button data-sort="abilities" class="sort-button">Abilities <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="hp"><button data-sort="hp" class="sort-button">HP <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="attack"><button data-sort="attack" class="sort-button">Atk <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="defense"><button data-sort="defense" class="sort-button">Def <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="special-attack"><button data-sort="special-attack" class="sort-button">SpA <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="special-defense"><button data-sort="special-defense" class="sort-button">SpD <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="speed"><button data-sort="speed" class="sort-button">Spe <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="bst"><button data-sort="bst" class="sort-button">BST <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="isMega"><button data-sort="isMega" class="sort-button">Mega <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="category"><button data-sort="category" class="sort-button">Category <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="region"><button data-sort="region" class="sort-button">Region / Form <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="weight"><button data-sort="weight" class="sort-button">Weight <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="height"><button data-sort="height" class="sort-button">Height <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="eggGroups"><button data-sort="eggGroups" class="sort-button">Egg group <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="generation"><button data-sort="generation" class="sort-button">Gen <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="evolutionStage"><button data-sort="evolutionStage" class="sort-button">Stage <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="previousEvolution"><button data-sort="previousEvolution" class="sort-button">Previous evo <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="evolvesInto"><button data-sort="evolvesInto" class="sort-button">Evolves into <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th data-column="moves"><button data-sort="moves" class="sort-button">Moves <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+              </tr>
+              </thead>
+              <tbody id="dex-rows">
+                <tr><td colspan="22" class="empty-cell">Connecting to PokéAPI…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <div id="column-menu" class="column-menu" role="dialog" aria-label="Column sort and filter" hidden></div>
+    <dialog id="pokemon-dialog" class="pokemon-dialog">
+      <div id="pokemon-detail"></div>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
