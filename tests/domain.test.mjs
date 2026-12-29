@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateStats, generationForId, getMovesForVersion, matchesDexFilter, normalizeEvs, speciesIdFromUrl, typeEffectiveness } from "../domain.mjs";
+import { calculateStats, generationForId, getMovesForVersion, isSpecialPokemon, matchesDexFilter, normalizeEvs, speciesIdFromUrl, typeEffectiveness } from "../domain.mjs";
 
 test("calculates modern level-50 stats and applies nature only to non-HP stats", () => {
   const baseStats = {
@@ -122,6 +122,20 @@ test("returns only learnset entries for the selected version group", () => {
 });
 
 test("flags special/costume and duplicate variant forms for hiding", () => {
+  assert.equal(isSpecialPokemon({ name: "cramorant" }), false);
+  assert.equal(isSpecialPokemon({ name: "cramorant-gulping" }), true);
+  assert.equal(isSpecialPokemon({ name: "cramorant-gorging" }), true);
+  assert.equal(isSpecialPokemon({ name: "morpeko" }), false);
+  assert.equal(isSpecialPokemon({ name: "morpeko-hangry" }), true);
+  assert.equal(isSpecialPokemon({ name: "pumpkaboo-average" }), false);
+  assert.equal(isSpecialPokemon({ name: "pumpkaboo-super" }), true);
+  assert.equal(isSpecialPokemon({ name: "gourgeist-average" }), false);
+  assert.equal(isSpecialPokemon({ name: "gourgeist-small" }), true);
+  assert.equal(isSpecialPokemon({ name: "minior-red" }), false);
+  assert.equal(isSpecialPokemon({ name: "minior-red-meteor" }), true);
+  assert.equal(isSpecialPokemon({ name: "minior-blue" }), true);
+  assert.equal(isSpecialPokemon({ name: "magearna-original" }), true);
+  assert.equal(isSpecialPokemon({ name: "magearna-mega" }), true);
   assert.equal(isSpecialPokemon({ name: "pikachu-rock-star" }), true);
   assert.equal(isSpecialPokemon({ name: "pikachu-original-cap" }), true);
   assert.equal(isSpecialPokemon({ name: "greninja-ash" }), true);

@@ -83,6 +83,16 @@ export function normalizeEvs(values) {
 }
 
 const HIDDEN_VARIANT_NAMES = new Set([
+  'cramorant-gulping',
+  'cramorant-gorging',
+  'morpeko-hangry',
+  'pumpkaboo-small',
+  'pumpkaboo-large',
+  'pumpkaboo-super',
+  'gourgeist-small',
+  'gourgeist-large',
+  'gourgeist-super',
+  'magearna-original',
   'squawkabilly-blue-plumage',
   'squawkabilly-yellow-plumage',
   'squawkabilly-white-plumage',
@@ -100,6 +110,8 @@ export function isSpecialPokemon(data) {
   const formName = String(data?.formName || '').toLowerCase();
   const text = `${name} ${formName}`;
   if (HIDDEN_VARIANT_NAMES.has(name)) return true;
+  if (/^minior-(?!red(?:-meteor)?$).+/.test(name) || /^minior-red-meteor(?:-form)?$/.test(name)) return true;
+  if (/^magearna-.*mega/.test(name)) return true;
   if (/^koraidon-/.test(name) && name !== 'koraidon') return true;
   if (/^miraidon-/.test(name) && name !== 'miraidon') return true;
   if (name.startsWith('pikachu-')) return true;

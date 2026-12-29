@@ -18,28 +18,56 @@
         <span>pokébench</span>
       </a>
       <nav class="tabs" aria-label="Main navigation">
-        <button class="tab active" data-view="builder">Team builder</button>
-        <button class="tab" data-view="pokedex">Pokédex</button>
+        <button class="tab active" data-view="builder" aria-controls="builder-view" aria-current="page">Team builder</button>
+        <button class="tab" data-view="pokedex" aria-controls="pokedex-view">Pokédex</button>
       </nav>
     </header>
 
-    <main class="mx-auto w-full max-w-[1440px] px-4 py-8 md:px-8 md:py-10">
+    <main class="mx-auto w-full max-w-[1640px] px-4 py-8 md:px-8 md:py-10">
+      <datalist id="item-catalog"></datalist>
       <section id="builder-view" class="view active" aria-labelledby="builder-title">
         <div class="page-heading">
           <div>
             <p class="eyebrow">Plan your next battle</p>
             <h1 id="builder-title">Team builder</h1>
           </div>
-          <div class="page-heading-controls">
-            <label class="generation-select">
-              <span>Moveset from</span>
-              <select data-version-select aria-label="Moveset game"></select>
-            </label>
-          </div>
         </div>
 
+        <section id="team-overview" class="team-overview" aria-label="Saved teams">
+          <div class="team-overview-heading">
+            <p class="muted">Choose a team to open its builder, or create a new team.</p>
+            <button id="overview-new-team" class="button button-primary" type="button">New team</button>
+          </div>
+          <div id="team-overview-list" class="team-overview-list"></div>
+        </section>
+
+        <div id="team-editor" hidden>
+          <div class="team-editor-heading">
+            <h2 id="active-team-heading">Team editor</h2>
+            <button id="back-to-teams" class="button button-quiet" type="button">All teams</button>
+          </div>
         <div class="builder-layout">
           <section class="team-section panel" aria-label="Your team">
+            <div class="team-library" aria-label="Saved teams">
+              <label class="sr-only" for="saved-team-select">Select saved team</label>
+              <select id="saved-team-select" aria-label="Select saved team"></select>
+              <label class="sr-only" for="saved-team-name">Team name</label>
+              <input id="saved-team-name" class="text-input" type="text" maxlength="48" placeholder="Team name" />
+              <div class="team-library-actions">
+                <button id="new-team" class="button button-quiet" type="button">New</button>
+                <button id="save-team" class="button button-primary" type="button">Save</button>
+                <button id="delete-team" class="button button-quiet" type="button">Delete</button>
+              </div>
+            </div>
+            <details class="team-transfer">
+              <summary>Import / export</summary>
+              <label class="sr-only" for="team-transfer-text">Team text to import or export</label>
+              <textarea id="team-transfer-text" rows="9" placeholder="Paste a Pokémon Showdown team here to import, or export the selected team here."></textarea>
+              <div class="team-transfer-actions">
+                <button id="import-team" class="button button-quiet" type="button">Import team</button>
+                <button id="export-team" class="button button-quiet" type="button">Export team</button>
+              </div>
+            </details>
             <div class="section-heading">
               <div>
                 <h2>Your team</h2>
@@ -64,6 +92,10 @@
               </label>
             </div>
             <div id="team-list" class="team-list"></div>
+            <label class="version-control learnset-control">
+              <span>Moveset from</span>
+              <select data-version-select aria-label="Moveset game"></select>
+            </label>
             <form id="add-team-form" class="team-add-form">
               <label class="field-label" for="add-search">Add a Pokémon</label>
               <div class="team-add-controls">
@@ -88,6 +120,7 @@
               <div id="offensive-coverage"></div>
             </section>
           </aside>
+        </div>
         </div>
       </section>
 
@@ -136,8 +169,9 @@
             </details>
           </div>
           <p id="dex-status" class="muted status-line" aria-live="polite">Loading Pokédex…</p>
-          <div class="table-scroll">
+          <div class="table-scroll" role="region" tabindex="0" aria-label="Pokédex results table">
             <table class="dex-table">
+              <caption class="sr-only">Pokédex entries and move availability for the selected game</caption>
               <thead>
                 <tr>
                 <th data-column="id"><button data-sort="id" class="sort-button"># <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
