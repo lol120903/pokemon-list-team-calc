@@ -24,7 +24,6 @@
     </header>
 
     <main class="mx-auto w-full max-w-[1640px] px-4 py-8 md:px-8 md:py-10">
-      <datalist id="item-catalog"></datalist>
       <section id="builder-view" class="view active" aria-labelledby="builder-title">
         <div class="page-heading">
           <div>
@@ -100,7 +99,6 @@
               <label class="field-label" for="add-search">Add a Pokémon</label>
               <div class="team-add-controls">
                 <input id="add-search" class="text-input" type="text" placeholder="Search species or form..." autocomplete="off" aria-controls="add-results" />
-                <button class="button button-primary" type="submit">Add Pokémon</button>
               </div>
               <div id="add-results" class="search-results" role="listbox" aria-label="Pokémon suggestions"></div>
               <button class="text-button" type="button" data-open-pokedex>Browse the Pokédex →</button>
@@ -120,6 +118,7 @@
               <div id="offensive-coverage"></div>
             </section>
           </aside>
+          <aside id="team-selector-drawer" class="team-selector-drawer" aria-label="Team selection" aria-hidden="true" hidden></aside>
         </div>
         </div>
       </section>
