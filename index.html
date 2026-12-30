@@ -213,10 +213,11 @@
                 <th data-column="previousEvolution"><button data-sort="previousEvolution" class="sort-button">Previous evo <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
                 <th data-column="evolvesInto"><button data-sort="evolvesInto" class="sort-button">Evolves into <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
                 <th data-column="moves"><button data-sort="moves" class="sort-button">Moves <span class="sort-indicator"></span><span class="filter-indicator" hidden>●</span></button></th>
+                <th aria-label="Add Pokémon to a team">+</th>
               </tr>
               </thead>
               <tbody id="dex-rows">
-                <tr><td colspan="22" class="empty-cell">Connecting to PokéAPI…</td></tr>
+                <tr><td colspan="23" class="empty-cell">Connecting to PokéAPI…</td></tr>
               </tbody>
             </table>
           </div>
@@ -227,8 +228,16 @@
     </main>
 
     <div id="column-menu" class="column-menu" role="dialog" aria-label="Column sort and filter" hidden></div>
-    <dialog id="pokemon-dialog" class="pokemon-dialog">
-      <div id="pokemon-detail"></div>
+    <dialog id="dex-team-picker" class="dex-team-picker" aria-labelledby="dex-team-picker-title">
+      <section class="dex-team-picker-panel">
+        <header class="dex-team-picker-heading">
+          <div><p class="eyebrow">Add Pokémon</p><h2 id="dex-team-picker-title">Choose a team</h2></div>
+          <button id="dex-team-picker-close" class="icon-button" type="button" aria-label="Close team picker">×</button>
+        </header>
+        <label class="sr-only" for="dex-team-picker-search">Search teams by name</label>
+        <input id="dex-team-picker-search" class="text-input dex-team-picker-search" type="search" placeholder="Search teams by name…" autocomplete="off">
+        <div id="dex-team-picker-list" class="dex-team-picker-list"></div>
+      </section>
     </dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </body>

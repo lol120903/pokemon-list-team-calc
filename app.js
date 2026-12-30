@@ -73,6 +73,9 @@ const state = {
   teamLoadErrors: new Map(),
   teamRenderId: 0,
   coverageRunId: 0,
+  viewScrollPositions: new Map(),
+  activeView: "builder",
+  dexTeamPickerPokemonId: null,
   version: "scarlet-violet",
   toastTimer: 0,
 };
@@ -473,7 +476,7 @@ function persistHiddenDexColumns() {
 }
 
 function visibleDexColumnCount() {
-  return Math.max(1, Object.keys(DEX_COLUMN_LABELS).length - state.hiddenDexColumns.size);
+  return Math.max(1, Object.keys(DEX_COLUMN_LABELS).length - state.hiddenDexColumns.size + 1);
 }
 
 function applyDexColumnVisibility() {
@@ -667,7 +670,7 @@ function renderDexPage() {
     const bst = Object.values(stats).reduce((sum, value) => sum + value, 0);
     const expanded = state.expandedId === entry.id;
     if (expanded) void loadDexExpandedMoves(entry.id, data.moves, state.version);
-    return `<tr data-detail-id="${entry.id}">
+    return `<tr class="dex-pokemon-row" data-dex-row-id="${entry.id}" title="Click to add ${escapeHTML(titleCase(data.name))} to a team">
       <td data-column="id">${String(data.speciesId).padStart(3, "0")}</td>
       <td data-column="sprite" class="dex-sprite-cell">${pokemonImage(data.sprite, data.artwork, `${data.name} sprite`)}</td>
       <td data-column="name" class="dex-name-cell">${escapeHTML(data.name)}</td>
@@ -686,7 +689,8 @@ function renderDexPage() {
       <td data-column="evolutionStage">${data.evolutionStage}</td>
       <td data-column="previousEvolution">${escapeHTML(titleCase(data.previousEvolution) || "—")}</td>
       <td data-column="evolvesInto">${escapeHTML(data.evolvesInto.map(titleCase).join(", ") || "—")}</td>
-      <td data-column="moves"><button class="text-button move-expand" data-expand-id="${entry.id}" aria-expanded="${expanded}">${expanded ? "Hide" : "Show"} moves</button></td></tr>
+      <td data-column="moves"><button class="text-button move-expand" data-expand-id="${entry.id}" aria-expanded="${expanded}">${expanded ? "Hide" : "Show"} moves</button></td>
+      <td class="dex-add-team-cell"><button class="dex-add-team-trigger" type="button" data-add-team-toggle="${entry.id}" aria-label="Add ${escapeHTML(titleCase(data.name))} to a team" title="Add to team">+</button></td></tr>
       ${expanded ? `<tr class="expanded-moves"><td colspan="${visibleColumnCount}"><strong>Learnable in ${escapeHTML(titleCase(state.version))}</strong><input class="dex-move-search" data-dex-move-search type="search" value="${escapeHTML(state.dexExpandedMoveSearch)}" placeholder="Search this Pokémon's moves…" aria-label="Search this Pokémon's moves"><div class="dex-move-set" data-dex-moves="${entry.id}"><p class="muted">Loading move details…</p></div></td></tr>` : ""}`;
   }).join("");
   const noMatches = rows.length ? "" : `<tr><td colspan="${visibleColumnCount}" class="empty-cell">${state.dexDetailsLoading ? "Loading matching Pokémon details…" : "No matching Pokémon."}</td></tr>`;
@@ -862,7 +866,7 @@ function renderSavedTeams(syncName = true) {
 function renderTeamOverview() {
   const list = $("#team-overview-list");
   if (!list) return;
-  list.innerHTML = state.savedTeams.map((team) => {
+  list.innerHTML = state.savedTeams.map((team, index) => {
     const teamSize = Math.min(12, Math.max(1, Number(team.size) || 6));
     const members = Array.isArray(team.team) ? team.team : [];
     const memberCards = Array.from({ length: teamSize }, (_, index) => {
@@ -886,9 +890,48 @@ function renderTeamOverview() {
       const types = data?.types?.length ? typePills(data.types) : "";
       return `<article class="overview-member-card"><div class="overview-member-top">${pokemonImage(spriteUrl(id), artworkUrl(id), `${titleCase(name)} sprite`)}<div class="overview-member-name"><strong>${escapeHTML(titleCase(name))}</strong><span>#${String(data?.speciesId || id).padStart(3, "0")} - Lv ${level}</span>${types}</div></div><div class="overview-member-meta"><p><span>Ability</span><b>${escapeHTML(titleCase(member.ability || "-"))}</b></p><p><span>Item</span><b>${escapeHTML(member.item ? titleCase(member.item) : "None")}</b></p><p><span>Nature</span><b>${escapeHTML(titleCase(member.nature || "hardy"))}</b></p></div><p class="overview-member-evs"><span>EVs</span><b>${escapeHTML(evs)}</b></p><div class="overview-member-stats">${statMarkup}</div><div class="overview-member-moves">${moveMarkup}</div></article>`;
     }).join("");
-    return `<article class="overview-team-card ${team.id === state.activeTeamId ? "selected" : ""}"><header class="overview-team-heading"><div><h2>${escapeHTML(team.name || "Untitled team")}</h2><span>${members.length} / ${teamSize} Pokemon</span></div><button class="button button-quiet" type="button" data-open-team="${escapeHTML(team.id)}" aria-label="Open ${escapeHTML(team.name || "Untitled team")}">Open team</button></header><div class="overview-member-grid">${memberCards}</div></article>`;
+    return `<article class="overview-team-card ${team.id === state.activeTeamId ? "selected" : ""}"><header class="overview-team-heading"><div><h2>${escapeHTML(team.name || "Untitled team")}</h2><span>${members.length} / ${teamSize} Pokemon</span></div><div class="overview-team-actions"><button class="button button-quiet team-order-button" type="button" data-move-team="${escapeHTML(team.id)}" data-team-direction="-1" aria-label="Move ${escapeHTML(team.name || "Untitled team")} up" title="Move up" ${index === 0 ? "disabled" : ""}>↑</button><button class="button button-quiet team-order-button" type="button" data-move-team="${escapeHTML(team.id)}" data-team-direction="1" aria-label="Move ${escapeHTML(team.name || "Untitled team")} down" title="Move down" ${index === state.savedTeams.length - 1 ? "disabled" : ""}>↓</button><button class="button button-quiet" type="button" data-open-team="${escapeHTML(team.id)}" aria-label="Open ${escapeHTML(team.name || "Untitled team")}">Open team</button></div></header><div class="overview-member-grid">${memberCards}</div></article>`;
   }).join("") || `<p class="empty-team-list muted">No saved teams yet. Create one to get started.</p>`;
 }
+
+function renderDexTeamPicker() {
+  const list = $("#dex-team-picker-list");
+  const query = $("#dex-team-picker-search").value.trim().toLowerCase();
+  const teams = state.savedTeams.filter((team) => String(team.name || "Untitled team").toLowerCase().includes(query));
+  list.innerHTML = teams.map((team) => {
+    const members = Array.isArray(team.team) ? team.team : [];
+    const sprites = members.length
+      ? members.map((member) => {
+        const id = Number(member.id);
+        const name = state.dex.find((entry) => entry.id === id)?.name || `Pokémon ${id}`;
+        return `<span class="dex-team-picker-sprite" title="${escapeHTML(titleCase(name))}">${pokemonImage(spriteUrl(id), artworkUrl(id), `${titleCase(name)} sprite`)}</span>`;
+      }).join("")
+      : `<span class="dex-team-picker-empty">No Pokémon yet</span>`;
+    const capacity = Math.max(Number(team.size) || 6, members.length);
+    return `<button class="dex-team-choice" type="button" data-choose-dex-team="${escapeHTML(team.id)}"><span class="dex-team-choice-info"><strong>${escapeHTML(team.name || "Untitled team")}</strong><small>${members.length} / ${capacity} Pokémon</small></span><span class="dex-team-picker-sprites">${sprites}</span><span class="dex-team-choice-arrow" aria-hidden="true">›</span></button>`;
+  }).join("") || `<p class="dex-team-picker-empty-state">No teams match “${escapeHTML(query)}”.</p>`;
+}
+
+function openDexTeamPicker(pokemonId) {
+  const pokemon = state.dexMetadata.get(pokemonId) || state.dex.find((entry) => entry.id === pokemonId);
+  if (!pokemon) return;
+  state.dexTeamPickerPokemonId = pokemonId;
+  $("#dex-team-picker-title").textContent = `Add ${titleCase(pokemon.name)} to a team`;
+  $("#dex-team-picker-search").value = "";
+  renderDexTeamPicker();
+  $("#dex-team-picker").showModal();
+  $("#dex-team-picker-search").focus();
+}
+
+function moveSavedTeam(teamId, direction) {
+  const index = state.savedTeams.findIndex((team) => team.id === teamId);
+  const targetIndex = index + direction;
+  if (index < 0 || targetIndex < 0 || targetIndex >= state.savedTeams.length) return;
+  [state.savedTeams[index], state.savedTeams[targetIndex]] = [state.savedTeams[targetIndex], state.savedTeams[index]];
+  persistTeam();
+  renderTeamOverview();
+}
+
 function setTeamEditorOpen(isOpen) {
   $("#team-overview").hidden = isOpen;
   $("#team-editor").hidden = !isOpen;
@@ -1223,23 +1266,39 @@ function makeMember(id, data) {
   };
 }
 
-async function addToTeam(id) {
-  if (state.team.length >= state.teamSize) {
-    showToast(`Your team is full (${state.teamSize}). Increase its size to add more.`);
-    return;
+async function addToTeam(id, teamId = state.activeTeamId) {
+  const targetTeam = state.savedTeams.find((team) => team.id === teamId);
+  if (!targetTeam) {
+    showToast("Choose a saved team first.");
+    return false;
   }
-  if (state.team.some((member) => member.id === id)) {
+  if (state.activeTeamId !== targetTeam.id) persistTeam();
+  const targetMembers = Array.isArray(targetTeam.team) ? targetTeam.team : [];
+  if (targetMembers.some((member) => member.id === id)) {
     showToast("That Pokémon is already on your team.");
-    return;
+    return false;
+  }
+  const targetSize = Math.max(Number(targetTeam.size) || 6, targetMembers.length);
+  if (targetMembers.length >= targetSize) {
+    showToast(`“${targetTeam.name}” is full (${targetSize} members). Increase its size to add more.`);
+    return false;
+  }
+  if (state.activeTeamId !== targetTeam.id) {
+    state.activeTeamId = targetTeam.id;
+    applyTeamSnapshot(targetTeam);
+    renderTeamOverview();
   }
   try {
     const data = await loadPokemon(id);
     state.team.push(makeMember(id, data));
     persistTeam();
     renderTeam();
-    showToast(`${titleCase(data.name)} added to your team`);
+    renderTeamOverview();
+    showToast(`${titleCase(data.name)} added to “${targetTeam.name}”`);
+    return true;
   } catch (error) {
     showToast(`Couldn't load Pokémon: ${error.message}`);
+    return false;
   }
 }
 
@@ -1352,7 +1411,6 @@ function renderTeam() {
         </div>
         <div class="card-actions">
           <button class="details-toggle" type="button" data-action="toggle-details" data-index="${index}" aria-expanded="${expanded}" aria-controls="team-details-${member.id}">${expanded ? "Hide details ↑" : "Configure ↓"}</button>
-          <button class="icon-button" data-action="details" data-index="${index}" title="Open details" aria-label="Open ${escapeHTML(data.name)} details">↗</button>
           <button class="icon-button danger" data-action="remove" data-index="${index}" title="Remove from team" aria-label="Remove ${escapeHTML(data.name)}">×</button>
         </div>
       </div>
@@ -1604,91 +1662,6 @@ async function renderSelectedAbilityInfo(index) {
   if (target && member.ability === ability.name) target.innerHTML = `<p class="muted">${escapeHTML(description.replace(/\n|\f/g, " "))}</p>`;
 }
 
-async function openPokemonDetails(id) {
-  const dialog = $("#pokemon-dialog");
-  const content = $("#pokemon-detail");
-  content.innerHTML = `<div class="detail-content"><p class="loading">Loading Pokémon details…</p></div>`;
-  if (!dialog.open) dialog.showModal();
-  try {
-    const data = await loadDexMetadata(id);
-    const species = await getJSON(data.speciesUrl);
-    const genus = species.genera?.find((entry) => entry.language.name === "en")?.genus || "Pokémon";
-    const eggs = species.egg_groups.map((group) => titleCase(group.name)).join(", ") || "Unknown";
-    const varieties = species.varieties.map((entry) => titleCase(entry.pokemon.name)).join(", ");
-    const category = data.isMega ? "Mega form" : data.region ? `${data.region} regional form` : data.category;
-    const statEntries = STAT_KEYS.map((key) => `<div class="detail-stat"><span>${STAT_LABELS[key]}</span><b>${data.stats[key] ?? "—"}</b></div>`).join("");
-    const bst = Object.values(data.stats).reduce((sum, value) => sum + value, 0);
-    const abilityMarkup = data.abilities.map((ability) => `<div class="ability-detail" data-ability-url="${escapeHTML(ability.url)}"><strong>${escapeHTML(titleCase(ability.name))}${ability.hidden ? " · Hidden" : ""}</strong><p class="loading">Loading ability description…</p></div>`).join("");
-    const moves = data.moves.slice(0, 36);
-    const modal = `<div class="detail-content">
-      <div class="detail-head"><div class="sprite-wrap">${pokemonImage(data.artwork, data.sprite, `${data.name} artwork`)}</div>
-        <div><p class="eyebrow">${escapeHTML(genus)}</p><h2 class="detail-title">${escapeHTML(titleCase(data.name))}</h2>${typePills(data.types)}<p class="detail-meta">#${String(data.speciesId).padStart(3, "0")} · Generation ${data.generation} · ${escapeHTML(category)} · ${(data.height / 10).toFixed(1)} m · ${(data.weight / 10).toFixed(1)} kg · Eggs: ${escapeHTML(eggs)}</p></div>
-        <button class="icon-button detail-close" data-action="close-detail" aria-label="Close details">×</button>
-      </div>
-      <section class="detail-section"><h3>Forms</h3><p class="muted">${escapeHTML(varieties || titleCase(data.name))}</p></section>
-      <section class="detail-section"><h3>Base stats · BST ${bst}</h3><div class="detail-stats">${statEntries}</div></section>
-      <section class="detail-section"><h3>Abilities</h3>${abilityMarkup}</section>
-      <section class="detail-section"><h3>Learnable moves · ${escapeHTML(titleCase(state.version))}</h3><p class="muted">Showing up to 36 moves available in the selected version. Open each Pokémon in your team to choose four moves.</p><div class="moves-list">${moves.length ? moves.map((move) => `<div class="move-detail" data-move-url="${escapeHTML(move.url)}"><strong>${escapeHTML(titleCase(move.name))}</strong><div class="move-tags"><span>${escapeHTML(move.versions.map((item) => `${titleCase(item.method)}${item.level ? ` Lv. ${item.level}` : ""}`).join(" · "))}</span></div><p class="loading">Loading move details…</p></div>`).join("") : '<p class="muted">No moves listed for this version.</p>'}</div></section>
-      <section class="detail-section"><h3>Evolution · stage ${data.evolutionStage}</h3><p class="muted">Previous: ${escapeHTML(titleCase(data.previousEvolution) || "None")} · Evolves into: ${escapeHTML(data.evolvesInto.map(titleCase).join(", ") || "None")}</p><div id="evolution-chain" class="evolution-chain">Loading evolution line…</div></section>
-    </div>`;
-    content.innerHTML = modal;
-    loadDetailDescriptions();
-    loadEvolution(data, species).catch((error) => {
-      const chain = $("#evolution-chain");
-      if (chain) chain.textContent = `Evolution data unavailable: ${error.message}`;
-    });
-  } catch (error) {
-    content.innerHTML = `<div class="detail-content"><button class="icon-button detail-close" data-action="close-detail">×</button><p class="error-text">Couldn't load this Pokémon: ${escapeHTML(error.message)}</p></div>`;
-  }
-}
-
-async function loadDetailDescriptions() {
-  const abilities = $$("[data-ability-url]");
-  const moves = $$("[data-move-url]");
-  await Promise.all([
-    mapWithLimit(abilities, 4, async (item) => {
-      try {
-        const data = await getJSON(item.dataset.abilityUrl);
-        const description = data.effect_entries?.find((entry) => entry.language.name === "en")?.short_effect
-          || data.flavor_text_entries?.find((entry) => entry.language.name === "en")?.flavor_text
-          || "No English description available.";
-        const paragraph = $("p", item);
-        if (paragraph) { paragraph.className = ""; paragraph.textContent = description.replace(/\n|\f/g, " "); }
-      } catch (error) {
-        const paragraph = $("p", item);
-        if (paragraph) { paragraph.className = "error-text"; paragraph.textContent = `Ability description unavailable: ${error.message}`; }
-      }
-    }),
-    mapWithLimit(moves, 6, async (item) => {
-      try {
-        const data = await getJSON(item.dataset.moveUrl);
-        const effect = moveEffectText(data);
-        const power = $(".move-detail > strong", item);
-        if (power) power.textContent = `${titleCase(data.name)} · ${data.power ?? "—"} power · ${data.accuracy ?? "—"}% accuracy`;
-        const paragraph = $("p", item);
-        if (paragraph) { paragraph.className = ""; paragraph.textContent = effect; }
-        const tags = $(".move-tags", item);
-        if (tags) tags.insertAdjacentHTML("beforeend", `<span class="type-pill" style="--type-color:${TYPE_COLORS[data.type.name] || "#8793a7"}">${escapeHTML(data.type.name)}</span>`);
-      } catch (error) {
-        const paragraph = $("p", item);
-        if (paragraph) { paragraph.className = "error-text"; paragraph.textContent = `Move details unavailable: ${error.message}`; }
-      }
-    }),
-  ]);
-}
-
-async function loadEvolution(data, species) {
-  const chainData = await getJSON(species.evolution_chain.url);
-  const names = [];
-  function collect(node) {
-    names.push(node.species.name);
-    node.evolves_to.forEach(collect);
-  }
-  collect(chainData.chain);
-  const target = $("#evolution-chain");
-  if (target) target.textContent = names.map(titleCase).join(" → ") || "No evolution data.";
-}
-
 function renderSearchResults(query) {
   const results = $("#add-results");
   if (!query.trim() || !state.dex.length) { results.innerHTML = ""; return; }
@@ -1720,6 +1693,10 @@ function submitTeamSearch() {
 }
 
 function switchView(view) {
+  const currentView = state.activeView;
+  if (currentView) state.viewScrollPositions.set(currentView, window.scrollY);
+  if (currentView === "builder") persistTeam();
+
   $$(".tab").forEach((tab) => {
     const active = tab.dataset.view === view;
     tab.classList.toggle("active", active);
@@ -1727,8 +1704,9 @@ function switchView(view) {
     else tab.removeAttribute("aria-current");
   });
   $$(".view").forEach((section) => section.classList.toggle("active", section.id === `${view}-view`));
-  if (view === "builder") showTeamOverview();
   if (view === "pokedex") renderDexPage();
+  state.activeView = view;
+  requestAnimationFrame(() => window.scrollTo({ top: state.viewScrollPositions.get(view) || 0, behavior: "auto" }));
 }
 
 function handleTeamChange(event) {
@@ -1817,6 +1795,11 @@ function initializeEvents() {
   });
   updateDexHeaderIndicators();
   $("#dex-rows").addEventListener("click", (event) => {
+    const teamToggle = event.target.closest("[data-add-team-toggle]");
+    if (teamToggle) {
+      openDexTeamPicker(Number(teamToggle.dataset.addTeamToggle));
+      return;
+    }
     const expand = event.target.closest("[data-expand-id]");
     if (expand) {
       const id = Number(expand.dataset.expandId);
@@ -1825,8 +1808,8 @@ function initializeEvents() {
       renderDexPage();
       return;
     }
-    const row = event.target.closest("[data-detail-id]");
-    if (row) openPokemonDetails(Number(row.dataset.detailId));
+    const pokemonRow = event.target.closest("[data-dex-row-id]");
+    if (pokemonRow) openDexTeamPicker(Number(pokemonRow.dataset.dexRowId));
   });
   $("#dex-rows").addEventListener("input", (event) => {
     const search = event.target.closest("[data-dex-move-search]");
@@ -1837,6 +1820,20 @@ function initializeEvents() {
     const key = `${id}:${state.version}`;
     const moveSet = state.dexExpandedMoveSet?.key === key ? state.dexExpandedMoveSet : null;
     if (data) renderDexMoveSet(id, state.version, moveSet?.items || [], moveSet?.loaded || 0, data.moves.length);
+  });
+  $("#dex-team-picker-search").addEventListener("input", renderDexTeamPicker);
+  $("#dex-team-picker-list").addEventListener("click", (event) => {
+    const choice = event.target.closest("[data-choose-dex-team]");
+    if (!choice) return;
+    const pokemonId = state.dexTeamPickerPokemonId;
+    const teamId = choice.dataset.chooseDexTeam;
+    void addToTeam(pokemonId, teamId).then((added) => {
+      if (added) $("#dex-team-picker").close();
+    });
+  });
+  $("#dex-team-picker-close").addEventListener("click", () => $("#dex-team-picker").close());
+  $("#dex-team-picker").addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
   });
   $("#add-search").addEventListener("input", (event) => renderSearchResults(event.target.value));
   $("#add-team-form").addEventListener("submit", (event) => {
@@ -1871,7 +1868,7 @@ function initializeEvents() {
       if (state.expandedTeamMembers.has(memberId)) state.expandedTeamMembers.delete(memberId);
       else state.expandedTeamMembers.add(memberId);
       renderTeam();
-    } else if (button.dataset.action === "details") openPokemonDetails(state.team[index].id);
+    }
   });
   const selectorDrawer = $("#team-selector-drawer");
   window.addEventListener("resize", syncTeamSelectorPosition);
@@ -1955,6 +1952,11 @@ function initializeEvents() {
     setTeamEditorOpen(true);
   });
   $("#team-overview-list").addEventListener("click", (event) => {
+    const reorder = event.target.closest("[data-move-team]");
+    if (reorder) {
+      moveSavedTeam(reorder.dataset.moveTeam, Number(reorder.dataset.teamDirection));
+      return;
+    }
     const card = event.target.closest("[data-open-team]");
     if (card) openSavedTeam(card.dataset.openTeam);
   });
@@ -2036,9 +2038,6 @@ function initializeEvents() {
     $("#team-transfer-text").select();
   });
   $("#import-team").addEventListener("click", importActiveTeam);
-  $("#pokemon-dialog").addEventListener("click", (event) => {
-    if (event.target === $("#pokemon-dialog") || event.target.closest('[data-action="close-detail"]')) $("#pokemon-dialog").close();
-  });
 }
 
 initializeVersionSelects();
