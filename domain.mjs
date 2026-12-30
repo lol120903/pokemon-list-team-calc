@@ -233,6 +233,14 @@ export function speciesIdFromUrl(url) {
   return Number(String(url).match(/\/pokemon-species\/(\d+)\/?$/)?.[1] || 0);
 }
 
+export function matchesPokemonFormRule(name, rule) {
+  const pokemonName = String(name || "").trim().toLowerCase().replace(/\s+/g, "-");
+  const ruleName = String(rule || "").trim().toLowerCase().replace(/\s+/g, "-");
+  return pokemonName === ruleName
+    || pokemonName === `${ruleName}-mega`
+    || pokemonName.startsWith(`${ruleName}-mega-`);
+}
+
 export function getMovesForVersion(moves, version) {
   const found = new Map();
   for (const move of moves || []) {

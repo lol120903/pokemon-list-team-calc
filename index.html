@@ -180,6 +180,34 @@
               <input id="hide-special-pokemon" type="checkbox" checked>
               <span>Hide special Pokémon</span>
             </label>
+            <details id="dex-species-rules" class="dex-species-rules">
+              <summary class="button button-quiet">Species list</summary>
+              <div class="dex-species-rules-panel">
+                <label class="dex-rule-mode-label" for="dex-rule-mode">List mode
+                  <select id="dex-rule-mode" class="text-input">
+                    <option value="blacklist">Blacklist selected Pokémon</option>
+                    <option value="whitelist">Show only selected Pokémon</option>
+                  </select>
+                </label>
+                <form id="dex-rule-form" class="dex-rule-form">
+                  <label class="sr-only" for="dex-rule-input">Pokémon or form to add</label>
+                  <input id="dex-rule-input" class="text-input" type="search" list="dex-rule-options" placeholder="Add Pokémon or form…" autocomplete="off">
+                  <datalist id="dex-rule-options"></datalist>
+                  <button class="button button-primary" type="submit">Add</button>
+                </form>
+                <label class="dex-rule-bulk-label" for="dex-rule-bulk">Add a list from text or a .txt file</label>
+                <textarea id="dex-rule-bulk" class="text-input dex-rule-bulk" rows="5" placeholder="Paste Pokémon names, one per line…"></textarea>
+                <div class="dex-rule-bulk-actions">
+                  <label class="button button-quiet dex-rule-file-label" for="dex-rule-file">Choose .txt file</label>
+                  <input id="dex-rule-file" class="sr-only" type="file" accept=".txt,text/plain">
+                  <button id="dex-rule-import" class="button button-primary" type="button">Add names</button>
+                </div>
+                <button id="dex-rule-clear" class="button button-quiet dex-rule-clear" type="button">Clear blacklist</button>
+                <p class="dex-rule-import-status" aria-live="polite"></p>
+                <p class="dex-rule-help">A rule includes that form and its Mega forms, but keeps regional forms separate.</p>
+                <div id="dex-rule-list" class="dex-rule-list" aria-live="polite"></div>
+              </div>
+            </details>
             <details id="column-visibility" class="column-visibility">
               <summary class="button button-quiet">Columns</summary>
               <div id="column-visibility-options" class="column-visibility-menu"></div>

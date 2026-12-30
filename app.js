@@ -10,6 +10,7 @@ import {
   getMovesForVersion,
   isSpecialPokemon,
   matchesDexFilter,
+  matchesPokemonFormRule,
   normalizeEvs,
   speciesIdFromUrl,
   typeEffectiveness,
@@ -56,6 +57,8 @@ const state = {
   dexFilters: {},
   hiddenDexColumns: new Set(),
   hideSpecialPokemon: true,
+  dexRuleMode: "blacklist",
+  dexSpeciesRules: [],
   expandedId: null,
   teamSize: 6,
   teamLevel: 50,
@@ -306,6 +309,7 @@ async function loadCatalog() {
       .filter((item) => item.id > 0)
       .sort((a, b) => a.id - b.id);
     state.dex = [...new Map(state.dex.map((item) => [item.id, item])).values()];
+    renderDexRuleOptions();
     state.dexCatalogLoading = false;
     renderTeamOverview();
     status.textContent = `${state.dex.length.toLocaleString()} Pokémon and forms found · Loading details…`;
@@ -395,6 +399,8 @@ function getFilteredCatalog() {
       if (entry.id < min || entry.id > max) return false;
     }
     if (state.hideSpecialPokemon && isSpecialEntry(entry)) return false;
+    const listedByRule = state.dexSpeciesRules.some((rule) => matchesPokemonFormRule(entry.name, rule));
+    if (state.dexRuleMode === "whitelist" ? !listedByRule : listedByRule) return false;
     return true;
   });
 }
@@ -473,6 +479,147 @@ function persistHiddenDexColumns() {
     console.error("Pokédex column preferences could not be saved.", error);
     showToast(`Pokédex columns could not be saved: ${error.message}`);
   }
+}
+
+function normalizeDexRuleName(value) {
+  const name = String(value || "").trim().toLowerCase().replace(/[’']/g, "").replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  const megaPrefix = name.match(/^mega-(.+?)(?:-([xyz]))?$/);
+  return megaPrefix ? `${megaPrefix[1]}-mega${megaPrefix[2] ? `-${megaPrefix[2]}` : ""}` : name;
+}
+
+function resolveDexRuleName(value) {
+  const name = normalizeDexRuleName(value);
+  const exact = state.dex.find((entry) => normalizeDexRuleName(entry.name) === name);
+  if (exact) return exact.name;
+  const mega = name.match(/^(.+)-mega(?:-([xyz]))?$/);
+  if (mega && state.dex.some((entry) => normalizeDexRuleName(entry.name) === mega[1])) return name;
+  return "";
+}
+
+function parseDexRuleText(value) {
+  const lines = String(value || "")
+    .split(/[\r\n,;]+/)
+    .map((line) => line.trim().replace(/^(?:[-*•]|\d+[.)])\s*/, ""))
+    .filter((line) => line && !/^\d+\s+points?$/i.test(line));
+  const resolved = lines.map((line) => ({ line, rule: resolveDexRuleName(line) }));
+  return {
+    rules: [...new Set(resolved.map(({ rule }) => rule).filter(Boolean))],
+    skipped: [...new Set(resolved.filter(({ rule }) => !rule).map(({ line }) => line))],
+  };
+}
+
+function renderDexSpeciesRules() {
+  const summary = $("#dex-species-rules > summary");
+  const list = $("#dex-rule-list");
+  if (!summary || !list) return;
+  const modeLabel = state.dexRuleMode === "whitelist" ? "Whitelist" : "Blacklist";
+  const clearButton = $("#dex-rule-clear");
+  if (clearButton) {
+    clearButton.textContent = `Clear ${modeLabel.toLowerCase()}`;
+    clearButton.disabled = state.dexSpeciesRules.length === 0;
+  }
+  summary.textContent = `Species list · ${modeLabel} (${state.dexSpeciesRules.length})`;
+  list.innerHTML = state.dexSpeciesRules.length
+    ? state.dexSpeciesRules.map((rule) => `<span class="dex-rule-chip"><span>${escapeHTML(titleCase(rule))}</span><button type="button" data-remove-dex-rule="${escapeHTML(rule)}" aria-label="Remove ${escapeHTML(titleCase(rule))} rule">×</button></span>`).join("")
+    : `<p class="dex-rule-empty">${state.dexRuleMode === "whitelist" ? "Whitelist is empty; no Pokémon will show." : "No Pokémon are blacklisted."}</p>`;
+}
+
+function persistDexSpeciesRules() {
+  try {
+    localStorage.setItem("pokebench-dex-species-rules-v1", JSON.stringify({
+      mode: state.dexRuleMode,
+      rules: state.dexSpeciesRules,
+    }));
+  } catch (error) {
+    showToast(`Species rules could not be saved: ${error.message}`);
+  }
+}
+
+function initializeDexSpeciesRules() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("pokebench-dex-species-rules-v1") || "null");
+    if (saved && typeof saved === "object") {
+      state.dexRuleMode = saved.mode === "whitelist" ? "whitelist" : "blacklist";
+      state.dexSpeciesRules = Array.isArray(saved.rules)
+        ? [...new Set(saved.rules.map(normalizeDexRuleName).filter(Boolean))]
+        : [];
+    }
+  } catch (error) {
+    console.warn("Saved Pokédex species rules could not be read.", error);
+  }
+  const mode = $("#dex-rule-mode");
+  mode.value = state.dexRuleMode;
+  renderDexSpeciesRules();
+  mode.addEventListener("change", () => {
+    state.dexRuleMode = mode.value === "whitelist" ? "whitelist" : "blacklist";
+    persistDexSpeciesRules();
+    renderDexSpeciesRules();
+    renderDexPage();
+  });
+  $("#dex-rule-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = $("#dex-rule-input");
+    const name = resolveDexRuleName(input.value);
+    if (!name) {
+      showToast("Choose an exact Pokémon or form from the suggestions.");
+      input.focus();
+      return;
+    }
+    if (!state.dexSpeciesRules.includes(name)) state.dexSpeciesRules.push(name);
+    input.value = "";
+    persistDexSpeciesRules();
+    renderDexSpeciesRules();
+    renderDexPage();
+    input.focus();
+  });
+  const bulkInput = $("#dex-rule-bulk");
+  $("#dex-rule-import").addEventListener("click", () => {
+    const { rules: parsed, skipped } = parseDexRuleText(bulkInput.value);
+    const status = $(".dex-rule-import-status");
+    if (!parsed.length) {
+      status.textContent = "No Pokémon names matched the loaded Pokédex.";
+      return;
+    }
+    const existing = new Set(state.dexSpeciesRules);
+    const added = parsed.filter((name) => !existing.has(name));
+    state.dexSpeciesRules = [...existing, ...added];
+    persistDexSpeciesRules();
+    renderDexSpeciesRules();
+    renderDexPage();
+    status.textContent = `Added ${added.length} new rule${added.length === 1 ? "" : "s"}; ${parsed.length} unique names matched${skipped.length ? `, ${skipped.length} unrecognized line${skipped.length === 1 ? "" : "s"} skipped` : ""}. Duplicates were combined.`;
+  });
+  $("#dex-rule-file").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      bulkInput.value = await file.text();
+      $(".dex-rule-import-status").textContent = `${file.name} loaded. Review the names, then choose Add names.`;
+    } catch (error) {
+      $(".dex-rule-import-status").textContent = `Could not read file: ${error.message}`;
+    } finally {
+      event.target.value = "";
+    }
+  });
+  $("#dex-rule-clear").addEventListener("click", () => {
+    if (!state.dexSpeciesRules.length) return;
+    state.dexSpeciesRules = [];
+    persistDexSpeciesRules();
+    renderDexSpeciesRules();
+    renderDexPage();
+    $(".dex-rule-import-status").textContent = `${state.dexRuleMode === "whitelist" ? "Whitelist" : "Blacklist"} cleared.`;
+  });
+  $("#dex-rule-list").addEventListener("click", (event) => {
+    const remove = event.target.closest("[data-remove-dex-rule]");
+    if (!remove) return;
+    state.dexSpeciesRules = state.dexSpeciesRules.filter((rule) => rule !== remove.dataset.removeDexRule);
+    persistDexSpeciesRules();
+    renderDexSpeciesRules();
+    renderDexPage();
+  });
+}
+
+function renderDexRuleOptions() {
+  $("#dex-rule-options").innerHTML = state.dex.map((entry) => `<option value="${escapeHTML(entry.name)}" label="${escapeHTML(titleCase(entry.name))}"></option>`).join("");
 }
 
 function visibleDexColumnCount() {
@@ -710,7 +857,7 @@ function renderDexPage() {
   const noMatches = rows.length ? "" : `<tr><td colspan="${visibleColumnCount}" class="empty-cell">${state.dexDetailsLoading ? "Loading matching Pokémon details…" : "No matching Pokémon."}</td></tr>`;
   tbody.innerHTML = `${errorRow}${pokemonRows}${noMatches}`;
   applyDexColumnVisibility();
-  const activeFilters = Object.keys(state.dexFilters).length + ($("#dex-search").value.trim() ? 1 : 0) + ($("#generation-select").value !== "all" ? 1 : 0) + (state.hideSpecialPokemon ? 1 : 0);
+  const activeFilters = Object.keys(state.dexFilters).length + ($("#dex-search").value.trim() ? 1 : 0) + ($("#generation-select").value !== "all" ? 1 : 0) + (state.hideSpecialPokemon ? 1 : 0) + (state.dexSpeciesRules.length || state.dexRuleMode === "whitelist" ? 1 : 0);
   const loadingStatus = state.dexDetailsLoading
     ? ` · Loading details ${state.dexDetailProgress.toLocaleString()} / ${state.dex.length.toLocaleString()} (results are partial)`
     : "";
@@ -1268,12 +1415,45 @@ function cleanStatValues(values, fallback, max) {
   }));
 }
 
+const MEGA_STONE_STEMS = {
+  abomasnow: "abomasite",
+  alakazam: "alakazite",
+  altaria: "altarianite",
+  audino: "audinite",
+  banette: "banettite",
+  blastoise: "blastoisinite",
+  diancie: "diancite",
+  glalie: "glalitite",
+  garchomp: "garchompite",
+  gallade: "galladite",
+  heracross: "heracronite",
+  lopunny: "lopunnite",
+  lucario: "lucarionite",
+  manectric: "manectite",
+  mewtwo: "mewtwonite",
+  raichu: "raichunite",
+  salamence: "salamencite",
+  sableye: "sablenite",
+  sceptile: "sceptilite",
+  sharpedo: "sharpedonite",
+  slowbro: "slowbronite",
+  houndoom: "houndoominite",
+};
+
+function megaStoneForPokemon(name) {
+  const match = String(name || "").toLowerCase().match(/^(.+?)(?:-(?:alola|galar|hisui|paldea))?-mega(?:-([xyz]))?$/);
+  if (!match || match[1] === "rayquaza") return "";
+  const baseName = match[1];
+  const stem = MEGA_STONE_STEMS[baseName] || `${baseName.replace(/e$/, "")}ite`;
+  return match[2] ? `${stem}-${match[2]}` : stem;
+}
+
 function makeMember(id, data) {
   return {
     id,
     level: state.teamLevel,
     ability: data.abilities[0]?.name || "",
-    item: "",
+    item: megaStoneForPokemon(data.name),
     nature: "hardy",
     evs: cleanStatValues({}, 0, 252),
     ivs: cleanStatValues({}, 31, 31),
@@ -1746,6 +1926,7 @@ function initializeEvents() {
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => switchView(tab.dataset.view)));
   $$("[data-open-pokedex]").forEach((button) => button.addEventListener("click", () => switchView("pokedex")));
   initializeColumnVisibility();
+  initializeDexSpeciesRules();
   $$('[data-version-select]').forEach((select) => select.addEventListener("change", (event) => {
     state.version = event.target.value;
     state.dexExpandedMoveSearch = "";

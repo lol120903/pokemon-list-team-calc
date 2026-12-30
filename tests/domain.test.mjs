@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateStats, generationForId, getMovesForVersion, isSpecialPokemon, matchesDexFilter, normalizeEvs, speciesIdFromUrl, typeEffectiveness } from "../domain.mjs";
+import { calculateStats, generationForId, getMovesForVersion, isSpecialPokemon, matchesDexFilter, matchesPokemonFormRule, normalizeEvs, speciesIdFromUrl, typeEffectiveness } from "../domain.mjs";
 
 test("calculates modern level-50 stats and applies nature only to non-HP stats", () => {
   const baseStats = {
@@ -98,6 +98,16 @@ test("maps National Dex numbers to generations", () => {
 test("parses PokéAPI species URLs separately from Pokémon form URLs", () => {
   assert.equal(speciesIdFromUrl("https://pokeapi.co/api/v2/pokemon-species/132/"), 132);
   assert.equal(speciesIdFromUrl("https://pokeapi.co/api/v2/pokemon/10091/"), 0);
+});
+
+test("species rules include Mega forms without crossing into regional forms", () => {
+  assert.equal(matchesPokemonFormRule("charizard", "charizard"), true);
+  assert.equal(matchesPokemonFormRule("charizard-mega-x", "charizard"), true);
+  assert.equal(matchesPokemonFormRule("charizard-mega-y", "charizard"), true);
+  assert.equal(matchesPokemonFormRule("charizard-alola", "charizard"), false);
+  assert.equal(matchesPokemonFormRule("raichu-alola", "raichu-alola"), true);
+  assert.equal(matchesPokemonFormRule("raichu", "raichu-alola"), false);
+  assert.equal(matchesPokemonFormRule("raichu-mega-y", "raichu-alola"), false);
 });
 
 test("returns learnset entries for the selected version group or all groups in National Dex", () => {
