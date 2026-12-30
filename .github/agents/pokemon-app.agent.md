@@ -23,6 +23,7 @@ You are the engineering agent for Pokébench, a Pokémon team-building and Poké
 - Move and held-item selection use the shared, full-height right-side drawer. Align its left edge with the Coverage panel and extend it to the viewport's right edge so it completely covers Coverage and the space to its right. The option list scrolls inside the drawer; opening a move slot focuses its search field.
 - Show only moves eligible in the selected version group. Move entries display a same-sized, colored type pill before the move name, with filters for type and Status/Special/Physical category. Keep move power/effect details readable and wrapped.
 - Keep team configuration order as Ability, held item, Nature; preserve compact EV/IV and base-stat displays.
+- Damage Calculator presets come from saved team Pokémon sets, including their level, nature, ability, item, EVs, IVs, and selected moves. Keep the official `@smogon/calc` generation-specific engine as the calculation source; expose field conditions as engine inputs and preserve its MIT attribution in `THIRD_PARTY_NOTICES.md`.
 - Load the full Pokédex catalog at startup: paginate PokéAPI requests, display all successfully loaded Pokémon together without UI pagination, and apply filters/sorting across the full loaded list. Batch detail requests with bounded concurrency and report failures or progress.
 - Do not make a Pokémon MCP server a production dependency.
 - Tailwind CSS v4 is compiled through the local Vite plugin. Keep the development Play CDN out of the app.

@@ -26,6 +26,8 @@ Use this checklist for new screens and UI changes. Prefer clear content hierarch
 - Group related controls and content closely; use larger spacing, borders, or headings to distinguish separate groups.
 - Align labels, fields, buttons, and repeated cards consistently. Keep enough whitespace to separate content without making related information feel disconnected.
 - Prefer flexible layouts (`flex`, `grid`, intrinsic sizing, wrapping) over fixed widths and heights. Allow controls and cards to expand when text grows.
+- Give dense rows explicit minimum space for badges, labels, and values. Use `min-width: 0` only on the text region that should shrink; allow supporting metadata to wrap rather than letting adjacent labels overlap or disappear.
+- Keep compact interfaces information-dense, not cramped: use available width deliberately, preserve readable control sizes, and move content to another row/column when it cannot fit cleanly.
 - Avoid page-level horizontal scrolling at a 320 CSS px viewport. When a genuinely wide data table needs horizontal scrolling, contain it to the table region and make the scroll affordance clear; do not let it force the whole page wider.
 - Preserve sensible reading and focus order when layouts wrap or rearrange at smaller widths.
 
@@ -66,6 +68,7 @@ Before calling a screen done, check that:
 - Labels, errors, loading states, icons, and expanded states have accessible names or announcements where needed.
 - The layout reflows at narrow widths and 200% text zoom without page-level horizontal scrolling.
 - Spacing and typography use the existing design tokens and remain consistent with neighboring screens.
+- CSS changes parse cleanly and the production build succeeds; check the affected page at narrow and desktop widths for overlap, clipping, and unintended overflow.
 
 ## References
 

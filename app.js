@@ -30,6 +30,8 @@ const VERSION_OPTIONS = [
   ["scarlet-violet", "Gen 9 · Scarlet / Violet"],
 ];
 const SUPPORTED_VERSIONS = new Set(VERSION_OPTIONS.map(([version]) => version));
+let damageCalculatorModule;
+let damageCalculatorModulePromise;
 
 const state = {
   dex: [],
@@ -784,6 +786,7 @@ function persistTeam() {
     localStorage.setItem("pokebench-teams-v2", JSON.stringify({ activeTeamId: state.activeTeamId, teams: state.savedTeams }));
     localStorage.setItem("pokebench-team-v1", JSON.stringify(payload));
     renderSavedTeams(false);
+    syncDamageCalculatorContext();
   } catch (error) {
     console.error("Team could not be saved to browser storage.", error);
     showToast(`Team could not be saved: ${error.message}`);
@@ -1249,6 +1252,7 @@ function renderTeam() {
     if (!memberIds.has(id)) state.expandedTeamMembers.delete(id);
   });
   count.textContent = `${state.team.length} / ${state.teamSize} Pokémon`;
+  syncDamageCalculatorContext();
   $("#team-size").value = state.teamSize;
   $("#shared-level").disabled = !state.sharedLevel;
   if (!state.team.length) {
@@ -1672,6 +1676,7 @@ function switchView(view) {
   $$(".view").forEach((section) => section.classList.toggle("active", section.id === `${view}-view`));
   if (view === "builder") showTeamOverview();
   if (view === "pokedex") renderDexPage();
+  if (view === "damage") void ensureDamageCalculatorLoaded();
 }
 
 function handleTeamChange(event) {
@@ -1924,6 +1929,35 @@ function initializeEvents() {
   $("#pokemon-dialog").addEventListener("click", (event) => {
     if (event.target === $("#pokemon-dialog") || event.target.closest('[data-action="close-detail"]')) $("#pokemon-dialog").close();
   });
+}
+
+function getDamageCalculatorContext() {
+  return {
+    teams: state.savedTeams.map((team) => ({
+      ...team,
+      team: (team.team || []).map((member) => ({
+        ...member,
+        name: state.listDetails.get(member.id)?.name || state.dex.find((entry) => entry.id === member.id)?.name || `Pokémon ${member.id}`,
+      })),
+    })),
+    activeTeamId: state.activeTeamId,
+    version: state.version,
+  };
+}
+
+function syncDamageCalculatorContext() {
+  damageCalculatorModule?.updateDamageCalculatorContext(getDamageCalculatorContext());
+}
+
+async function ensureDamageCalculatorLoaded() {
+  try {
+    damageCalculatorModulePromise ||= import("./damage-calculator.js");
+    damageCalculatorModule = await damageCalculatorModulePromise;
+    damageCalculatorModule.updateDamageCalculatorContext(getDamageCalculatorContext());
+    damageCalculatorModule.initializeDamageCalculator();
+  } catch (error) {
+    showToast(`Damage calculator could not load: ${error.message}`);
+  }
 }
 
 initializeVersionSelects();
