@@ -1055,13 +1055,14 @@ async function openTeamSelector(kind, index, moveIndex = 0) {
   const runId = ++state.selectorRunId;
   state.selector = { kind, index, moveIndex, query: "", category: "all", type: "all", loading: kind === "item", loaded: 0, moves: [] };
   renderTeamSelector();
-  if (kind === "move") focusTeamSelectorSearch();
+  focusTeamSelectorSearch();
   if (kind === "item") {
     try {
       await ensureItemOptions();
       if (state.selectorRunId !== runId || !state.selector) return;
       state.selector.loading = false;
       renderTeamSelector();
+      focusTeamSelectorSearch();
     } catch (error) {
       if (state.selectorRunId === runId) showToast(`Could not load items: ${error.message}`);
     }
@@ -1396,7 +1397,7 @@ function renderTeam() {
       const type = state.moveDetailCache.get(selectedMove?.url)?.type?.name;
       return `<button class="move-select selector-trigger" type="button" data-action="open-selector" data-kind="move" data-index="${index}" data-move-index="${moveIndex}" aria-label="Choose move ${moveIndex + 1} for ${escapeHTML(data.name)}"><span>${escapeHTML(selected ? titleCase(selected) : `Choose move ${moveIndex + 1}`)}</span>${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}</button><div class="move-effect" id="move-effect-${index}-${moveIndex}"></div>`;
     }).join("");
-    const gen = generationForId(data.speciesId);
+    const gen = VERSION_OPTIONS.findIndex(([version]) => version === state.version) + 1;
     const expanded = state.expandedTeamMembers.has(member.id);
     const level = state.sharedLevel ? state.teamLevel : member.level;
     return `<article class="team-card" data-member-id="${member.id}">
