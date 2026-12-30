@@ -279,7 +279,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   border-radius: 30px;
   background: var(--type-color, #667085);
   color: #fff;
-  text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+  -webkit-text-stroke: .35px #000;
   font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
@@ -521,6 +521,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .filter-field select { width: 100%; padding: 9px; }
 .status-line { min-height: 16px; margin: 13px 0 8px; }
 .table-scroll { overflow: auto; border: 1px solid rgba(154, 168, 187, .12); border-radius: 10px; }
+.dex-panel .table-scroll { contain: layout paint; }
 .dex-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; table-layout: auto; }
 .dex-table th { padding: 9px 10px; background: #111a27; color: var(--muted); font-size: 12px; font-weight: 700; text-align: left; text-transform: uppercase; width: 1%; white-space: nowrap; }
 .dex-table [hidden] { display: none !important; }

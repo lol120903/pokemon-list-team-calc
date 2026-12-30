@@ -480,9 +480,20 @@ function visibleDexColumnCount() {
 }
 
 function applyDexColumnVisibility() {
-  $$(".dex-table [data-column]").forEach((cell) => {
-    cell.hidden = state.hiddenDexColumns.has(cell.dataset.column);
-  });
+  let style = $("#dex-column-visibility-style");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "dex-column-visibility-style";
+    document.head.append(style);
+  }
+  const hiddenColumns = [...state.hiddenDexColumns].sort();
+  const signature = hiddenColumns.join(" ");
+  if (style.dataset.columns !== signature) {
+    style.textContent = hiddenColumns.length
+      ? `${hiddenColumns.map((key) => `#pokedex-table [data-column="${key}"]`).join(",")} { display: none !important; }`
+      : "";
+    style.dataset.columns = signature;
+  }
   $$(".dex-table td[colspan]").forEach((cell) => {
     cell.colSpan = visibleDexColumnCount();
   });
@@ -649,16 +660,19 @@ function renderDexPage() {
     applyDexColumnVisibility();
     return;
   }
-  const rows = filtered.filter((entry) => {
-    const data = state.dexMetadata.get(entry.id);
-    if (!data) return false;
-    return Object.entries(state.dexFilters).every(([key, filter]) => matchesDexFilter(data, key, filter));
-  }).sort((a, b) => {
-    const av = sortValue(a, state.sort.key);
-    const bv = sortValue(b, state.sort.key);
-    const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
-    return cmp * state.sort.direction;
-  });
+  const rows = filtered
+    .filter((entry) => {
+      const data = state.dexMetadata.get(entry.id);
+      return data && Object.entries(state.dexFilters).every(([key, filter]) => matchesDexFilter(data, key, filter));
+    })
+    .map((entry) => ({ entry, value: sortValue(entry, state.sort.key) }))
+    .sort((a, b) => {
+      const cmp = typeof a.value === "number" && typeof b.value === "number"
+        ? a.value - b.value
+        : String(a.value).localeCompare(String(b.value));
+      return cmp * state.sort.direction;
+    })
+    .map(({ entry }) => entry);
   const failureCount = state.dexDetailFailures.size;
   const firstFailure = failureCount ? state.dexDetailFailures.values().next().value : null;
   const errorRow = failureCount
