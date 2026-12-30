@@ -237,7 +237,7 @@ export function getMovesForVersion(moves, version) {
   const found = new Map();
   for (const move of moves || []) {
     const versions = (move.version_group_details || [])
-      .filter((entry) => entry.version_group.name === version)
+      .filter((entry) => version === "national-dex" || entry.version_group.name === version)
       .map((entry) => ({
         method: entry.move_learn_method.name,
         level: entry.level_learned_at,

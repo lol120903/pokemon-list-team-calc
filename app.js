@@ -27,7 +27,7 @@ const VERSION_OPTIONS = [
   ["ruby-sapphire", "Gen 3 · Ruby / Sapphire"], ["diamond-pearl", "Gen 4 · Diamond / Pearl"],
   ["black-white", "Gen 5 · Black / White"], ["x-y", "Gen 6 · X / Y"],
   ["sun-moon", "Gen 7 · Sun / Moon"], ["sword-shield", "Gen 8 · Sword / Shield"],
-  ["scarlet-violet", "Gen 9 · Scarlet / Violet"],
+  ["scarlet-violet", "Gen 9 · Scarlet / Violet"], ["national-dex", "National Dex"],
 ];
 const SUPPORTED_VERSIONS = new Set(VERSION_OPTIONS.map(([version]) => version));
 const SHOWDOWN_SPECIES_TO_POKEAPI = new Map([["indeedee-f", "indeedee-female"]]);
@@ -1397,7 +1397,7 @@ function renderTeam() {
       const type = state.moveDetailCache.get(selectedMove?.url)?.type?.name;
       return `<button class="move-select selector-trigger" type="button" data-action="open-selector" data-kind="move" data-index="${index}" data-move-index="${moveIndex}" aria-label="Choose move ${moveIndex + 1} for ${escapeHTML(data.name)}"><span>${escapeHTML(selected ? titleCase(selected) : `Choose move ${moveIndex + 1}`)}</span>${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}</button><div class="move-effect" id="move-effect-${index}-${moveIndex}"></div>`;
     }).join("");
-    const gen = VERSION_OPTIONS.findIndex(([version]) => version === state.version) + 1;
+    const gen = Math.min(VERSION_OPTIONS.findIndex(([version]) => version === state.version) + 1, 9);
     const expanded = state.expandedTeamMembers.has(member.id);
     const level = state.sharedLevel ? state.teamLevel : member.level;
     return `<article class="team-card" data-member-id="${member.id}">

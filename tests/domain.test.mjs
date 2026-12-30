@@ -100,7 +100,7 @@ test("parses PokéAPI species URLs separately from Pokémon form URLs", () => {
   assert.equal(speciesIdFromUrl("https://pokeapi.co/api/v2/pokemon/10091/"), 0);
 });
 
-test("returns only learnset entries for the selected version group", () => {
+test("returns learnset entries for the selected version group or all groups in National Dex", () => {
   const moves = [
     {
       move: { name: "thunderbolt", url: "move/1" },
@@ -119,6 +119,7 @@ test("returns only learnset entries for the selected version group", () => {
 
   assert.deepEqual(getMovesForVersion(moves, "red-blue").map((move) => move.name), ["thunderbolt"]);
   assert.deepEqual(getMovesForVersion(moves, "scarlet-violet").map((move) => move.name), ["quick-attack", "thunderbolt"]);
+  assert.deepEqual(getMovesForVersion(moves, "national-dex").map((move) => move.name), ["quick-attack", "thunderbolt"]);
 });
 
 test("flags special/costume and duplicate variant forms for hiding", () => {
