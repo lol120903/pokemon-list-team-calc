@@ -20,7 +20,6 @@
       <nav class="tabs" aria-label="Main navigation">
         <button class="tab active" data-view="builder" aria-controls="builder-view" aria-current="page">Team builder</button>
         <button class="tab" data-view="pokedex" aria-controls="pokedex-view">Pokédex</button>
-        <button class="tab" data-view="damage" aria-controls="damage-view">Damage calculator</button>
       </nav>
     </header>
 
@@ -44,8 +43,25 @@
         <div id="team-editor" hidden>
           <div class="team-editor-heading">
             <h2 id="active-team-heading">Team editor</h2>
-            <button id="back-to-teams" class="button button-quiet" type="button">All teams</button>
+            <div class="team-editor-actions">
+              <button id="toggle-team-calculator" class="button button-primary" type="button" aria-expanded="false" aria-controls="team-calculator-workspace">Open Showdown calculator</button>
+              <button id="back-to-teams" class="button button-quiet" type="button">All teams</button>
+            </div>
           </div>
+          <section id="team-calculator-workspace" class="team-calculator-workspace" aria-label="Pokémon Showdown damage calculator" hidden>
+            <aside class="team-calculator-sidebar">
+              <div class="team-calculator-sidebar-heading">
+                <div><p class="eyebrow">Pokébench team</p><h2 id="team-calculator-name">Team</h2></div>
+                <button id="export-team-to-calculator" class="button button-primary" type="button">Copy team for calculator</button>
+              </div>
+              <p class="team-calculator-help">Copied in Pokémon Showdown format. Paste it into the calculator’s Import / Export box.</p>
+              <p class="team-calculator-fallback">If the embed is blocked, <a href="https://calc.pokemonshowdown.com/" target="_blank" rel="noreferrer">open the calculator in a new tab</a>.</p>
+              <div id="team-calculator-summary" class="team-calculator-summary"></div>
+            </aside>
+            <div class="team-calculator-frame-wrap">
+              <iframe id="team-calculator-frame" title="Official Pokémon Showdown Damage Calculator, scaled to fit" loading="eager" referrerpolicy="strict-origin-when-cross-origin" scrolling="no" data-src="https://calc.pokemonshowdown.com/"></iframe>
+            </div>
+          </section>
         <div class="builder-layout">
           <section class="team-section panel" aria-label="Your team">
             <div class="team-library" aria-label="Saved teams">
@@ -207,149 +223,7 @@
         </section>
       </section>
 
-      <section id="damage-view" class="view" aria-labelledby="damage-title">
-        <div class="page-heading">
-          <div>
-            <p class="eyebrow">Use your saved battle sets</p>
-            <h1 id="damage-title">Damage calculator</h1>
-          </div>
-          <label class="generation-select">
-            <span>Battle generation</span>
-            <select id="damage-generation" aria-label="Damage calculation generation"></select>
-          </label>
-        </div>
-        <p class="muted damage-intro">Choose a set for Pokémon 1 and Pokémon 2. Select a move from either set to calculate its damage against the other Pokémon.</p>
-        <div class="damage-workspace">
-        <div class="damage-move-summary-row">
-          <section class="damage-move-summary" aria-labelledby="damage-attacker-moves-title">
-            <h2 id="damage-attacker-moves-title">Pokémon 1's Moves <span>(select one to show detailed results)</span></h2>
-            <div id="damage-attacker-move-choices" class="damage-move-choices" role="group" aria-label="Choose a move for Pokémon 1"></div>
-          </section>
-          <section class="damage-move-summary" aria-labelledby="damage-defender-moves-title">
-            <h2 id="damage-defender-moves-title">Pokémon 2's Moves <span>(select one to show detailed results)</span></h2>
-            <div id="damage-defender-move-choices" class="damage-move-choices" role="group" aria-label="Choose a move for Pokémon 2"></div>
-          </section>
-        </div>
-        <div class="damage-output">
-          <section id="damage-result" class="panel damage-result" aria-live="polite" aria-atomic="true">
-            <h2>Damage result</h2>
-            <p class="muted">Choose a move from either Pokémon to see the damage it can do to the other one.</p>
-          </section>
-          <p class="damage-attribution">Damage formulas and battle data powered by <a href="https://github.com/smogon/damage-calc" target="_blank" rel="noreferrer">Pokémon Showdown's Damage Calculator</a> (@smogon/calc, MIT).</p>
-        </div>
-        <div class="damage-sides">
-          <section class="panel damage-side" aria-labelledby="damage-attacker-title">
-            <h2 id="damage-attacker-title">Pokémon 1</h2>
-            <label class="set-label" for="damage-attacker-preset">Saved team set</label>
-            <select id="damage-attacker-preset" class="set-select"><option value="">No saved Pokémon sets</option></select>
-            <div id="damage-attacker-summary" class="damage-set-summary"></div>
-            <div id="damage-attacker-stat-table" class="damage-set-stat-table"></div>
-            <details class="damage-advanced-side"><summary>Battle details</summary>
-            <div class="damage-side-options">
-              <label class="damage-field"><span>Status</span><select id="damage-attacker-status"></select></label>
-              <label class="damage-field"><span>Tera type</span><select id="damage-attacker-tera"></select></label>
-              <label class="damage-field"><span>Type 1 override</span><select id="damage-attacker-type1"></select></label>
-              <label class="damage-field"><span>Type 2 override</span><select id="damage-attacker-type2"></select></label>
-              <label class="damage-field"><span>HP %</span><input id="damage-attacker-hp" class="text-input" type="number" min="1" max="100" value="100"></label>
-              <div class="damage-boosts" data-damage-boosts="attacker"></div>
-            </div>
-              <div class="damage-condition-grid damage-check-grid">
-                <label class="damage-field"><span>Level override</span><input id="damage-attacker-level-override" class="text-input" type="number" min="1" max="100" placeholder="Team level"></label>
-                <label class="damage-check"><input id="damage-attacker-all-stats" type="checkbox">+1 all stats</label>
-                <label class="damage-check"><input id="damage-attacker-dynamax" type="checkbox">Dynamaxed</label>
-                <label class="damage-check"><input id="damage-attacker-gmax" type="checkbox">Gigantamax</label>
-                <label class="damage-check"><input id="damage-attacker-ability-on" type="checkbox" checked>Ability active</label>
-                <label class="damage-field"><span>Dynamax level</span><input id="damage-attacker-dynamax-level" class="text-input" type="number" min="0" max="10" value="10"></label>
-                <label class="damage-field"><span>Allies fainted</span><input id="damage-attacker-allies-fainted" class="text-input" type="number" min="0" max="6" value="0"></label>
-                <label class="damage-field"><span>Ability boosted stat</span><select id="damage-attacker-boosted-stat"></select></label>
-                <label class="damage-field"><span>Gender</span><select id="damage-attacker-gender"></select></label>
-                <label class="damage-field"><span>Toxic counter</span><input id="damage-attacker-toxic-counter" class="text-input" type="number" min="0" max="15" value="0"></label>
-              </div>
-            </details>
-          </section>
 
-          <section class="panel damage-side" aria-labelledby="damage-defender-title">
-            <h2 id="damage-defender-title">Pokémon 2</h2>
-            <label class="set-label" for="damage-defender-preset">Saved team set or custom Pokémon</label>
-            <select id="damage-defender-preset" class="set-select"><option value="custom">Custom Pokémon</option></select>
-            <div id="damage-defender-summary" class="damage-set-summary" hidden></div>
-            <div id="damage-defender-stat-table" class="damage-set-stat-table" hidden></div>
-            <details id="damage-custom-defender" class="damage-custom-fields">
-              <summary>Custom Pokémon details</summary>
-              <label class="damage-field"><span>Pokémon</span><input id="damage-defender-name" class="text-input" list="damage-species-options" value="Charizard" autocomplete="off"></label>
-              <datalist id="damage-species-options"></datalist>
-              <div class="damage-field-grid">
-                <label class="damage-field"><span>Level</span><input id="damage-defender-level" class="text-input" type="number" min="1" max="100" value="50"></label>
-                <label class="damage-field"><span>Nature</span><select id="damage-defender-nature"></select></label>
-                <label class="damage-field"><span>Ability</span><input id="damage-defender-ability" class="text-input" list="damage-ability-options" placeholder="Optional"></label>
-                <label class="damage-field"><span>Item</span><input id="damage-defender-item" class="text-input" list="damage-item-options" placeholder="Optional"></label>
-              </div>
-              <datalist id="damage-ability-options"></datalist>
-              <datalist id="damage-item-options"></datalist>
-              <details class="damage-stat-details">
-                <summary>EVs and IVs</summary>
-                <div class="damage-stat-spreads">
-                  <div><span class="set-label">EVs</span><div id="damage-defender-evs" class="damage-stat-inputs"></div></div>
-                  <div><span class="set-label">IVs</span><div id="damage-defender-ivs" class="damage-stat-inputs"></div></div>
-                </div>
-              </details>
-            </details>
-            <details class="damage-advanced-side"><summary>Battle details</summary>
-            <div class="damage-side-options">
-              <label class="damage-field"><span>Status</span><select id="damage-defender-status"></select></label>
-              <label class="damage-field"><span>Tera type</span><select id="damage-defender-tera"></select></label>
-              <label class="damage-field"><span>Type 1 override</span><select id="damage-defender-type1"></select></label>
-              <label class="damage-field"><span>Type 2 override</span><select id="damage-defender-type2"></select></label>
-              <label class="damage-field"><span>HP %</span><input id="damage-defender-hp" class="text-input" type="number" min="1" max="100" value="100"></label>
-              <div class="damage-boosts" data-damage-boosts="defender"></div>
-            </div>
-              <div class="damage-condition-grid damage-check-grid">
-                <label class="damage-field"><span>Level override</span><input id="damage-defender-level-override" class="text-input" type="number" min="1" max="100" placeholder="Team level"></label>
-                <label class="damage-check"><input id="damage-defender-all-stats" type="checkbox">+1 all stats</label>
-                <label class="damage-check"><input id="damage-defender-dynamax" type="checkbox">Dynamaxed</label>
-                <label class="damage-check"><input id="damage-defender-gmax" type="checkbox">Gigantamax</label>
-                <label class="damage-check"><input id="damage-defender-ability-on" type="checkbox" checked>Ability active</label>
-                <label class="damage-field"><span>Dynamax level</span><input id="damage-defender-dynamax-level" class="text-input" type="number" min="0" max="10" value="10"></label>
-                <label class="damage-field"><span>Allies fainted</span><input id="damage-defender-allies-fainted" class="text-input" type="number" min="0" max="6" value="0"></label>
-                <label class="damage-field"><span>Ability boosted stat</span><select id="damage-defender-boosted-stat"></select></label>
-                <label class="damage-field"><span>Gender</span><select id="damage-defender-gender"></select></label>
-                <label class="damage-field"><span>Toxic counter</span><input id="damage-defender-toxic-counter" class="text-input" type="number" min="0" max="15" value="0"></label>
-              </div>
-            </details>
-          </section>
-          <section class="panel damage-conditions" aria-labelledby="damage-conditions-title">
-            <div class="section-heading"><div><h2 id="damage-conditions-title">Battle conditions</h2><p class="muted">Weather, terrain, and field modifiers.</p></div></div>
-            <div class="damage-condition-grid">
-              <label class="damage-field"><span>Format</span><select id="damage-game-type"><option value="Singles">Singles</option><option value="Doubles">Doubles</option></select></label>
-              <label class="damage-field"><span>Weather</span><select id="damage-weather"></select></label>
-              <label class="damage-field"><span>Terrain</span><select id="damage-terrain"></select></label>
-              <label class="damage-field"><span>Hits</span><input id="damage-hits" class="text-input" type="number" min="1" max="10" value="1"></label>
-              <label class="damage-field"><span>Times used</span><input id="damage-times-used" class="text-input" type="number" min="0" max="100" value="0"></label>
-              <label class="damage-field"><span>Metronome count</span><input id="damage-metronome-count" class="text-input" type="number" min="0" max="10" value="0"></label>
-              <label class="damage-field"><span>Move mode</span><select id="damage-move-mode"><option value="normal">Normal</option><option value="z">Z-Move</option><option value="max">Max Move</option></select></label>
-              <label class="damage-check"><input id="damage-critical" type="checkbox">Critical hit</label>
-              <label class="damage-check"><input id="damage-stellar-first-use" type="checkbox">Stellar Tera boost</label>
-            </div>
-            <details class="damage-advanced"><summary>Field effects</summary>
-              <div class="damage-global-field-options">
-                <label class="damage-check"><input id="damage-gravity" type="checkbox">Gravity</label>
-                <label class="damage-check"><input id="damage-magic-room" type="checkbox">Magic Room</label>
-                <label class="damage-check"><input id="damage-wonder-room" type="checkbox">Wonder Room</label>
-                <label class="damage-check"><input id="damage-fairy-aura" type="checkbox">Fairy Aura</label>
-                <label class="damage-check"><input id="damage-dark-aura" type="checkbox">Dark Aura</label>
-                <label class="damage-check"><input id="damage-aura-break" type="checkbox">Aura Break</label>
-                <label class="damage-check"><input id="damage-beads-of-ruin" type="checkbox">Beads of Ruin</label>
-                <label class="damage-check"><input id="damage-sword-of-ruin" type="checkbox">Sword of Ruin</label>
-                <label class="damage-check"><input id="damage-tablets-of-ruin" type="checkbox">Tablets of Ruin</label>
-                <label class="damage-check"><input id="damage-vessel-of-ruin" type="checkbox">Vessel of Ruin</label>
-              </div>
-              <div id="damage-side-field-options" class="damage-side-field-options"></div>
-            </details>
-          </section>
-        </div>
-
-        </div>
-      </section>
     </main>
 
     <div id="column-menu" class="column-menu" role="dialog" aria-label="Column sort and filter" hidden></div>

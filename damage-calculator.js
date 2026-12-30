@@ -33,6 +33,7 @@ const state = {
   context: { teams: [], activeTeamId: "", version: "scarlet-violet" },
   attackerPreset: "",
   defenderPreset: "",
+  activeMoveSide: "attacker",
   attackerMove: "",
   generationManuallyChanged: false,
   renderTimer: 0,
@@ -210,7 +211,7 @@ function movePreview(side, moveName, gen) {
       item: attacker.item,
       species: attacker.name,
     });
-    const result = calculate(gen, attacker, defender, move, fieldForDamage());
+    const result = calculate(gen, attacker, defender, move, fieldForDamage(sourceSide));
     const [min, max] = result.range();
     const hp = defender.maxHP();
     return `${(min / hp * 100).toFixed(1).replace(/\.0$/, "")}–${(max / hp * 100).toFixed(1).replace(/\.0$/, "")}%`;
@@ -250,8 +251,8 @@ function syncPresetPanel(side, resetMove = false) {
   const moveHeading = $("#damage-" + side + "-moves-title");
   const moves = (preset?.member.moves || []).filter(Boolean);
   if (moveHeading) moveHeading.textContent = preset ? `${titleCase(getPresetName(preset))}'s Moves (select one to show detailed results)` : `Pokémon ${side === "attacker" ? "1" : "2"}'s Moves`;
-  const selected = side === "attacker" && !resetMove && moves.includes(state.attackerMove) ? state.attackerMove : "";
-  if (side === "attacker") state.attackerMove = selected;
+  const selected = !resetMove && side === state.activeMoveSide && moves.includes(state.attackerMove) ? state.attackerMove : "";
+  if (side === state.activeMoveSide && !selected) state.attackerMove = "";
   const gen = Generations.get(currentGeneration());
   if (moveChoices) moveChoices.innerHTML = moves.length
     ? moves.map((move) => {
@@ -427,7 +428,7 @@ function customDefender(gen) {
   return createPokemonWithCurrentHP(gen, species.name, options, "defender");
 }
 
-function fieldForDamage() {
+function fieldForDamage(attackerSide = "attacker") {
   const sideState = (side) => Object.fromEntries(SIDE_FIELD_CONTROLS.map(([key, , type]) => {
     const control = document.querySelector('[data-field-side="' + side + '"][data-field-key="' + key + '"]');
     if (type === "number") return [key, Math.max(0, Math.min(3, Number(control.value) || 0))];
@@ -448,15 +449,19 @@ function fieldForDamage() {
     isSwordOfRuin: $("#damage-sword-of-ruin").checked,
     isTabletsOfRuin: $("#damage-tablets-of-ruin").checked,
     isVesselOfRuin: $("#damage-vessel-of-ruin").checked,
-    attackerSide: sideState("attacker"),
-    defenderSide: sideState("defender"),
+    attackerSide: sideState(attackerSide),
+    defenderSide: sideState(attackerSide === "attacker" ? "defender" : "attacker"),
   });
 }
 
 function calculateDamage() {
   const target = $("#damage-result");
-  const attackerPreset = getPreset(state.attackerPreset);
-  const defenderPreset = state.defenderPreset === "custom" ? null : getPreset(state.defenderPreset);
+  const attackerSide = state.activeMoveSide;
+  const defenderSide = attackerSide === "attacker" ? "defender" : "attacker";
+  const attackerKey = attackerSide === "attacker" ? state.attackerPreset : state.defenderPreset;
+  const defenderKey = defenderSide === "attacker" ? state.attackerPreset : state.defenderPreset;
+  const attackerPreset = getPreset(attackerKey);
+  const defenderPreset = defenderKey === "custom" ? null : getPreset(defenderKey);
   const moveName = state.attackerMove;
   if (!attackerPreset || !moveName) {
     target.innerHTML = '<h2>Damage result</h2><p class="muted">Choose a move from Pokémon 1 or Pokémon 2 to calculate damage.</p>';
@@ -465,8 +470,11 @@ function calculateDamage() {
   try {
     const gen = Generations.get(currentGeneration());
     if (!gen.moves.get(toID(moveName))) throw new Error(`Move not found in Generation ${gen.num}: ${titleCase(moveName)}`);
-    const attacker = presetPokemon(gen, attackerPreset, "attacker");
-    const defender = defenderPreset ? presetPokemon(gen, defenderPreset, "defender") : customDefender(gen);
+    const attacker = presetPokemon(gen, attackerPreset, attackerSide);
+    const defender = defenderPreset
+      ? presetPokemon(gen, defenderPreset, defenderSide)
+      : defenderSide === "defender" ? customDefender(gen) : null;
+    if (!defender) throw new Error("Pokémon 2 needs a saved set to attack Pokémon 1.");
     const moveMode = $("#damage-move-mode").value;
     const hits = Number($("#damage-hits").value);
     if (!Number.isInteger(hits) || hits < 1 || hits > 10) throw new Error("Move hits must be between 1 and 10.");
@@ -484,14 +492,14 @@ function calculateDamage() {
       item: attacker.item,
       species: attacker.name,
     });
-    const result = calculate(gen, attacker, defender, move, fieldForDamage());
+    const result = calculate(gen, attacker, defender, move, fieldForDamage(attackerSide));
     const [min, max] = result.range();
     const maxHp = defender.maxHP();
     const minPercent = (min / maxHp * 100).toFixed(1).replace(/\.0$/, "");
     const maxPercent = (max / maxHp * 100).toFixed(1).replace(/\.0$/, "");
     const ko = result.kochance();
     const description = result.fullDesc();
-    target.innerHTML = `<div class="damage-result-line"><span class="damage-result-move">${escapeHTML(titleCase(move.name))} · ${escapeHTML(titleCase(move.type))}</span><strong class="damage-result-range">${min}–${max} damage</strong><span class="damage-result-percent">${minPercent}–${maxPercent}%</span><span>Min roll: ${min}</span><span>Max roll: ${max}</span><span class="damage-ko">${escapeHTML(ko.text || "KO chance unavailable")}</span></div><details class="damage-calculation-details"><summary>${escapeHTML(GENERATION_LABELS[gen.num - 1])} calculation details</summary><p>${escapeHTML(description)}</p></details>`;
+    target.innerHTML = `<div class="damage-result-line"><span class="damage-result-cell damage-result-move"><span class="damage-result-label">Move</span><strong>${escapeHTML(titleCase(move.name))} · ${escapeHTML(titleCase(move.type))}</strong></span><span class="damage-result-cell"><span class="damage-result-label">Damage</span><strong class="damage-result-range">${min}–${max}</strong></span><span class="damage-result-cell"><span class="damage-result-label">Target HP</span><strong class="damage-result-percent">${minPercent}–${maxPercent}%</strong></span><span class="damage-result-cell"><span class="damage-result-label">Min roll</span><strong>${min}</strong></span><span class="damage-result-cell"><span class="damage-result-label">Max roll</span><strong>${max}</strong></span><span class="damage-result-cell damage-result-ko"><span class="damage-result-label">KO chance</span><strong class="damage-ko">${escapeHTML(ko.text || "Unavailable")}</strong></span></div><details class="damage-calculation-details"><summary>${escapeHTML(GENERATION_LABELS[gen.num - 1])} calculation details</summary><p>${escapeHTML(description)}</p></details>`;
   } catch (error) {
     target.innerHTML = `<h2>Damage result</h2><p class="error-text">${escapeHTML(error.message)}</p>`;
   }
@@ -545,13 +553,7 @@ export function initializeDamageCalculator() {
   container.addEventListener("click", (event) => {
     const button = event.target.closest("[data-damage-move]");
     if (!button) return;
-    if (button.dataset.damageMoveSide === "defender") {
-      const previousAttacker = state.attackerPreset;
-      state.attackerPreset = state.defenderPreset;
-      state.defenderPreset = previousAttacker;
-      $("#damage-attacker-preset").value = state.attackerPreset;
-      $("#damage-defender-preset").value = state.defenderPreset;
-    }
+    state.activeMoveSide = button.dataset.damageMoveSide;
     state.attackerMove = button.dataset.damageMove;
     syncPresetPanel("attacker");
     syncPresetPanel("defender");

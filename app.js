@@ -30,8 +30,9 @@ const VERSION_OPTIONS = [
   ["scarlet-violet", "Gen 9 · Scarlet / Violet"],
 ];
 const SUPPORTED_VERSIONS = new Set(VERSION_OPTIONS.map(([version]) => version));
-let damageCalculatorModule;
-let damageCalculatorModulePromise;
+const SHOWDOWN_SPECIES_TO_POKEAPI = new Map([["indeedee-f", "indeedee-female"]]);
+const POKEAPI_SPECIES_TO_SHOWDOWN = new Map([...SHOWDOWN_SPECIES_TO_POKEAPI].map(([showdownName, pokeApiName]) => [pokeApiName, showdownName]));
+let teamCalculatorFitObserver;
 
 const state = {
   dex: [],
@@ -786,7 +787,6 @@ function persistTeam() {
     localStorage.setItem("pokebench-teams-v2", JSON.stringify({ activeTeamId: state.activeTeamId, teams: state.savedTeams }));
     localStorage.setItem("pokebench-team-v1", JSON.stringify(payload));
     renderSavedTeams(false);
-    syncDamageCalculatorContext();
   } catch (error) {
     console.error("Team could not be saved to browser storage.", error);
     showToast(`Team could not be saved: ${error.message}`);
@@ -892,6 +892,13 @@ function renderTeamOverview() {
 function setTeamEditorOpen(isOpen) {
   $("#team-overview").hidden = isOpen;
   $("#team-editor").hidden = !isOpen;
+  if (isOpen) {
+    $("#team-calculator-workspace").hidden = true;
+    $("#team-editor .builder-layout").hidden = false;
+    const toggle = $("#toggle-team-calculator");
+    toggle.textContent = "Open Showdown calculator";
+    toggle.setAttribute("aria-expanded", "false");
+  }
 }
 
 function showTeamOverview() {
@@ -1066,25 +1073,32 @@ function saveActiveTeam() {
   showToast(`${active.name} saved`);
 }
 
+function formatShowdownSpeciesName(name) {
+  const normalizedName = String(name || "").toLowerCase().replace(/\s+/g, "-");
+  const showdownName = POKEAPI_SPECIES_TO_SHOWDOWN.get(normalizedName);
+  return showdownName ? showdownName.split("-").map(titleCase).join("-") : titleCase(name);
+}
+
+function formatShowdownSet(member) {
+  const data = state.listDetails.get(member.id) || state.dex.find((entry) => entry.id === member.id);
+  const name = data?.name ? formatShowdownSpeciesName(data.name) : `Pokémon ${member.id}`;
+  const item = member.item ? ` @ ${titleCase(member.item)}` : "";
+  const lines = [`${name}${item}`];
+  if (member.ability) lines.push(`Ability: ${titleCase(member.ability)}`);
+  const level = state.sharedLevel ? state.teamLevel : member.level;
+  if (level !== 50) lines.push(`Level: ${level}`);
+  const evs = STAT_KEYS.filter((key) => member.evs[key] > 0).map((key) => `${member.evs[key]} ${STAT_LABELS[key]}`);
+  if (evs.length) lines.push(`EVs: ${evs.join(" / ")}`);
+  const nature = NATURES.find(([natureName]) => natureName.toLowerCase() === member.nature)?.[0] || "Hardy";
+  lines.push(`${nature} Nature`);
+  const ivs = STAT_KEYS.filter((key) => member.ivs[key] !== 31).map((key) => `${member.ivs[key]} ${STAT_LABELS[key]}`);
+  if (ivs.length) lines.push(`IVs: ${ivs.join(" / ")}`);
+  member.moves.filter(Boolean).forEach((move) => lines.push(`- ${titleCase(move)}`));
+  return lines.join("\n");
+}
+
 function exportActiveTeam() {
-  const sets = state.team.map((member) => {
-    const data = state.listDetails.get(member.id) || state.dex.find((entry) => entry.id === member.id);
-    const name = data?.name ? titleCase(data.name) : `Pokémon ${member.id}`;
-    const item = member.item ? ` @ ${titleCase(member.item)}` : "";
-    const lines = [`${name}${item}`];
-    if (member.ability) lines.push(`Ability: ${titleCase(member.ability)}`);
-    const level = state.sharedLevel ? state.teamLevel : member.level;
-    if (level !== 50) lines.push(`Level: ${level}`);
-    const evs = STAT_KEYS.filter((key) => member.evs[key] > 0).map((key) => `${member.evs[key]} ${STAT_LABELS[key]}`);
-    if (evs.length) lines.push(`EVs: ${evs.join(" / ")}`);
-    const nature = NATURES.find(([natureName]) => natureName.toLowerCase() === member.nature)?.[0] || "Hardy";
-    lines.push(`${nature} Nature`);
-    const ivs = STAT_KEYS.filter((key) => member.ivs[key] !== 31).map((key) => `${member.ivs[key]} ${STAT_LABELS[key]}`);
-    if (ivs.length) lines.push(`IVs: ${ivs.join(" / ")}`);
-    member.moves.filter(Boolean).forEach((move) => lines.push(`- ${titleCase(move)}`));
-    return lines.join("\n");
-  });
-  $("#team-transfer-text").value = sets.join("\n\n");
+  $("#team-transfer-text").value = state.team.map(formatShowdownSet).join("\n\n");
 }
 
 function parseShowdownTeam(text) {
@@ -1100,7 +1114,9 @@ function parseShowdownTeam(text) {
     const names = [rawPokemonText.replace(/\s+\([^)]*\)\s*$/, "").trim(), ...[...rawPokemonText.matchAll(/\(([^)]+)\)/g)].map((match) => match[1]).reverse()];
     const entry = names.map((name) => {
       const normalizedName = name.toLowerCase().replace(/\s+/g, "-");
-      return state.dex.find((pokemon) => pokemon.name.toLowerCase() === normalizedName)
+      const pokeApiName = SHOWDOWN_SPECIES_TO_POKEAPI.get(normalizedName) || normalizedName;
+      return state.dex.find((pokemon) => pokemon.name.toLowerCase() === pokeApiName)
+        || state.dex.find((pokemon) => pokemon.name.toLowerCase() === normalizedName)
         || state.dex.find((pokemon) => pokemon.name.toLowerCase() === name.toLowerCase());
     }).find(Boolean);
     const pokemonText = names[0];
@@ -1245,6 +1261,7 @@ async function loadTeamMembers() {
 
 function renderTeam() {
   const teamRenderId = ++state.teamRenderId;
+  renderTeamCalculatorSummary();
   const list = $("#team-list");
   const count = $("#team-count");
   const memberIds = new Set(state.team.map((member) => member.id));
@@ -1252,7 +1269,6 @@ function renderTeam() {
     if (!memberIds.has(id)) state.expandedTeamMembers.delete(id);
   });
   count.textContent = `${state.team.length} / ${state.teamSize} Pokémon`;
-  syncDamageCalculatorContext();
   $("#team-size").value = state.teamSize;
   $("#shared-level").disabled = !state.sharedLevel;
   if (!state.team.length) {
@@ -1378,6 +1394,43 @@ function renderTeam() {
     try { await renderSelectedAbilityInfo(index); }
     catch (error) { showToast(`Ability details unavailable: ${error.message}`); }
   });
+}
+
+function renderTeamCalculatorSummary() {
+  const list = $("#team-calculator-summary");
+  if (!list) return;
+  const activeTeam = state.savedTeams.find((team) => team.id === state.activeTeamId);
+  $("#team-calculator-name").textContent = $("#saved-team-name").value.trim() || activeTeam?.name || "Team";
+  list.innerHTML = state.team.length ? state.team.map((member, index) => {
+    const data = state.listDetails.get(member.id) || state.dex.find((entry) => entry.id === member.id);
+    if (!data) return `<article class="team-calculator-member"><strong>Pokémon #${member.id}</strong><span class="muted">Details loading…</span></article>`;
+    const level = state.sharedLevel ? state.teamLevel : member.level;
+    const moves = member.moves.filter(Boolean);
+    const evs = STAT_KEYS.filter((key) => member.evs[key] > 0).map((key) => `${STAT_LABELS[key]} ${member.evs[key]}`).join(" · ");
+    return `<article class="team-calculator-member">
+      <div class="team-calculator-member-heading">${pokemonImage(data.sprite, data.artwork, `${data.name} sprite`, "team-calculator-sprite")}<div><strong>${escapeHTML(titleCase(data.name))}</strong><span>Lv. ${level} · ${escapeHTML(titleCase(member.nature || "hardy"))}</span></div><button class="button button-quiet" type="button" data-copy-calculator-index="${index}" aria-label="Copy ${escapeHTML(titleCase(data.name))} set">Copy set</button></div>
+      <div class="team-calculator-types">${typePills(data.types || [])}</div>
+      <p><b>Ability</b> ${escapeHTML(titleCase(member.ability || "None"))}</p>
+      <p><b>Item</b> ${escapeHTML(member.item ? titleCase(member.item) : "None")}</p>
+      ${evs ? `<p><b>EVs</b> ${escapeHTML(evs)}</p>` : ""}
+      <p><b>Moves</b> ${moves.length ? moves.map((move) => escapeHTML(titleCase(move))).join(" · ") : "None selected"}</p>
+    </article>`;
+  }).join("") : '<p class="team-calculator-empty">Add Pokémon to this team to see their sets here.</p>';
+}
+
+function fitTeamCalculatorFrame() {
+  const workspace = $("#team-calculator-workspace");
+  const wrapper = $(".team-calculator-frame-wrap");
+  const frame = $("#team-calculator-frame");
+  if (!workspace || workspace.hidden || !wrapper || !frame) return;
+  const calculatorPage = { width: 1333, height: 1621 };
+  const scale = Math.min(1, wrapper.clientWidth / calculatorPage.width);
+  wrapper.style.height = `${calculatorPage.height * scale}px`;
+  frame.style.width = `${calculatorPage.width}px`;
+  frame.style.height = `${calculatorPage.height}px`;
+  frame.style.marginLeft = "0";
+  frame.style.transform = `scale(${Math.max(0.1, scale)})`;
+  frame.style.transformOrigin = "top left";
 }
 
 function renderStatInputs(index, kind, values, max) {
@@ -1676,7 +1729,6 @@ function switchView(view) {
   $$(".view").forEach((section) => section.classList.toggle("active", section.id === `${view}-view`));
   if (view === "builder") showTeamOverview();
   if (view === "pokedex") renderDexPage();
-  if (view === "damage") void ensureDamageCalculatorLoaded();
 }
 
 function handleTeamChange(event) {
@@ -1907,6 +1959,64 @@ function initializeEvents() {
     if (card) openSavedTeam(card.dataset.openTeam);
   });
   $("#back-to-teams").addEventListener("click", showTeamOverview);
+  $("#toggle-team-calculator").addEventListener("click", (event) => {
+    const workspace = $("#team-calculator-workspace");
+    const builder = $("#team-editor .builder-layout");
+    const isOpening = workspace.hidden;
+    workspace.hidden = !isOpening;
+    builder.hidden = isOpening;
+    event.currentTarget.textContent = isOpening ? "Edit team" : "Open Showdown calculator";
+    event.currentTarget.setAttribute("aria-expanded", String(isOpening));
+    if (isOpening) {
+      renderTeamCalculatorSummary();
+      const frame = $("#team-calculator-frame");
+      if (!frame.src || frame.src === window.location.href) frame.src = frame.dataset.src;
+      const frameWrap = $(".team-calculator-frame-wrap");
+      if (!teamCalculatorFitObserver && "ResizeObserver" in window) {
+        teamCalculatorFitObserver = new ResizeObserver(fitTeamCalculatorFrame);
+        teamCalculatorFitObserver.observe(frameWrap);
+      }
+      requestAnimationFrame(fitTeamCalculatorFrame);
+    }
+  });
+  $("#export-team-to-calculator").addEventListener("click", async () => {
+    if (!state.team.length) {
+      showToast("Add at least one Pokémon before exporting this team.");
+      return;
+    }
+    exportActiveTeam();
+    const text = $("#team-transfer-text").value;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Team copied. Paste it into the calculator’s Import / Export box.");
+    } catch {
+      const transfer = $(".team-transfer");
+      transfer.open = true;
+      $("#team-transfer-text").focus();
+      $("#team-transfer-text").select();
+      showToast("Clipboard access was blocked. Team text is selected below; copy it, then paste into the calculator.");
+    }
+  });
+  $("#team-calculator-summary").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-copy-calculator-index]");
+    if (!button) return;
+    const member = state.team[Number(button.dataset.copyCalculatorIndex)];
+    if (!member) return;
+    const text = formatShowdownSet(member);
+    const data = state.listDetails.get(member.id) || state.dex.find((entry) => entry.id === member.id);
+    const name = data?.name ? titleCase(data.name) : `Pokémon ${member.id}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`${name} copied. Paste it into either Pokémon slot in the calculator.`);
+    } catch {
+      const transfer = $(".team-transfer");
+      transfer.open = true;
+      $("#team-transfer-text").value = text;
+      $("#team-transfer-text").focus();
+      $("#team-transfer-text").select();
+      showToast("Clipboard access was blocked. The set is selected below; copy it, then paste into the calculator.");
+    }
+  });
   $("#save-team").addEventListener("click", saveActiveTeam);
   $("#saved-team-name").addEventListener("change", saveActiveTeam);
   $("#delete-team").addEventListener("click", () => {
@@ -1929,35 +2039,6 @@ function initializeEvents() {
   $("#pokemon-dialog").addEventListener("click", (event) => {
     if (event.target === $("#pokemon-dialog") || event.target.closest('[data-action="close-detail"]')) $("#pokemon-dialog").close();
   });
-}
-
-function getDamageCalculatorContext() {
-  return {
-    teams: state.savedTeams.map((team) => ({
-      ...team,
-      team: (team.team || []).map((member) => ({
-        ...member,
-        name: state.listDetails.get(member.id)?.name || state.dex.find((entry) => entry.id === member.id)?.name || `Pokémon ${member.id}`,
-      })),
-    })),
-    activeTeamId: state.activeTeamId,
-    version: state.version,
-  };
-}
-
-function syncDamageCalculatorContext() {
-  damageCalculatorModule?.updateDamageCalculatorContext(getDamageCalculatorContext());
-}
-
-async function ensureDamageCalculatorLoaded() {
-  try {
-    damageCalculatorModulePromise ||= import("./damage-calculator.js");
-    damageCalculatorModule = await damageCalculatorModulePromise;
-    damageCalculatorModule.updateDamageCalculatorContext(getDamageCalculatorContext());
-    damageCalculatorModule.initializeDamageCalculator();
-  } catch (error) {
-    showToast(`Damage calculator could not load: ${error.message}`);
-  }
 }
 
 initializeVersionSelects();
