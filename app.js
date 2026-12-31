@@ -9,12 +9,14 @@ import {
   generationForId,
   getMovesForVersion,
   isSpecialPokemon,
+  isPokemonIncludedBySpeciesRules,
   matchesDexFilter,
-  matchesPokemonFormRule,
   normalizeEvs,
   speciesIdFromUrl,
   typeEffectiveness,
 } from "./domain.mjs";
+import { fetchJsonWithCache } from "./api-cache.mjs";
+import { createTeamMember, formatShowdownSet as formatTeamSet, parseShowdownTeam as parseTeamSet } from "./team-format.mjs";
 
 const API = "https://pokeapi.co/api/v2";
 const CATALOG_PAGE_SIZE = 200;
@@ -31,13 +33,12 @@ const VERSION_OPTIONS = [
   ["scarlet-violet", "Gen 9 · Scarlet / Violet"], ["national-dex", "National Dex"],
 ];
 const SUPPORTED_VERSIONS = new Set(VERSION_OPTIONS.map(([version]) => version));
-const SHOWDOWN_SPECIES_TO_POKEAPI = new Map([["indeedee-f", "indeedee-female"]]);
-const POKEAPI_SPECIES_TO_SHOWDOWN = new Map([...SHOWDOWN_SPECIES_TO_POKEAPI].map(([showdownName, pokeApiName]) => [pokeApiName, showdownName]));
 let teamCalculatorFitObserver;
 
 const state = {
   dex: [],
   detailCache: new Map(),
+  staleCacheUrls: new Set(),
   pendingRequests: new Map(),
   listDetails: new Map(),
   dexMetadata: new Map(),
@@ -113,20 +114,16 @@ function handlePokemonImageError(event) {
 }
 
 async function getJSON(url) {
-  if (state.detailCache.has(url)) return state.detailCache.get(url);
+  if (state.detailCache.has(url) && !state.staleCacheUrls.has(url)) return state.detailCache.get(url);
   if (state.pendingRequests.has(url)) return state.pendingRequests.get(url);
   const request = (async () => {
     const cached = await readCachedJSON(url);
-    if (cached && Date.now() - cached.cachedAt < API_CACHE_TTL) {
-      state.detailCache.set(url, cached.data);
-      return cached.data;
-    }
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`PokéAPI request failed (${response.status}): ${url}`);
-    const data = await response.json();
-    state.detailCache.set(url, data);
-    void writeCachedJSON(url, data);
-    return data;
+    const result = await fetchJsonWithCache(url, cached, { ttl: API_CACHE_TTL });
+    state.detailCache.set(url, result.data);
+    if (result.source === "stale-cache") state.staleCacheUrls.add(url);
+    else state.staleCacheUrls.delete(url);
+    if (result.source === "network") void writeCachedJSON(url, result.data);
+    return result.data;
   })();
   state.pendingRequests.set(url, request);
   try {
@@ -292,6 +289,10 @@ async function mapWithLimit(items, limit, worker) {
 
 async function loadCatalog() {
   const status = $("#dex-status");
+  state.dexCatalogLoading = true;
+  state.dexCatalogProgress = 0;
+  status.textContent = "Loading Pokedex catalog...";
+  renderDexPage();
   try {
     const results = [];
     let offset = 0;
@@ -317,7 +318,7 @@ async function loadCatalog() {
     await loadAllDexMetadata();
   } catch (error) {
     state.dexCatalogLoading = false;
-    status.innerHTML = `<span class="error-text">${escapeHTML(error.message)}. Check your connection and reload.</span>`;
+    status.innerHTML = `<span class="error-text">Pokedex catalog could not load: ${escapeHTML(error.message)}</span> <button class="text-button" type="button" data-retry-catalog>Retry</button>`;
     $("#dex-rows").innerHTML = `<tr><td colspan="${visibleDexColumnCount()}" class="empty-cell">Pokédex could not be loaded.</td></tr>`;
     applyDexColumnVisibility();
     showToast("Couldn't connect to PokéAPI");
@@ -366,6 +367,33 @@ async function loadAllDexMetadata() {
   renderTeam();
 }
 
+async function retryFailedDexMetadata() {
+  if (state.dexDetailsLoading || !state.dexDetailFailures.size) return;
+  const failedIds = [...state.dexDetailFailures.keys()];
+  const entries = failedIds.map((id) => state.dex.find((entry) => entry.id === id)).filter(Boolean);
+  const version = state.version;
+  const runId = ++state.dexLoadRunId;
+  state.dexDetailsLoading = true;
+  state.dexDetailFailures.clear();
+  state.dexDetailProgress = state.dex.length - entries.length;
+  renderDexPage();
+  const results = await mapWithLimit(entries, 6, (entry) => loadDexMetadata(entry.id));
+  if (runId !== state.dexLoadRunId) return;
+  if (version !== state.version) {
+    state.dexDetailsLoading = false;
+    void loadAllDexMetadata();
+    return;
+  }
+  results.forEach((result, index) => {
+    if (result.status === "rejected") state.dexDetailFailures.set(entries[index].id, result.reason);
+  });
+  state.dexDetailProgress = state.dex.length - state.dexDetailFailures.size;
+  state.dexDetailsLoading = false;
+  renderDexPage();
+  renderTeamOverview();
+  renderTeam();
+}
+
 function refreshCachedMovesForVersion(version) {
   if (!state.dex.length || state.dexMetadata.size !== state.dex.length) return false;
   const updates = [];
@@ -399,8 +427,7 @@ function getFilteredCatalog() {
       if (entry.id < min || entry.id > max) return false;
     }
     if (state.hideSpecialPokemon && isSpecialEntry(entry)) return false;
-    const listedByRule = state.dexSpeciesRules.some((rule) => matchesPokemonFormRule(entry.name, rule));
-    if (state.dexRuleMode === "whitelist" ? !listedByRule : listedByRule) return false;
+    if (!isPokemonIncludedBySpeciesRules(entry.name, state.dexSpeciesRules, state.dexRuleMode)) return false;
     return true;
   });
 }
@@ -861,7 +888,13 @@ function renderDexPage() {
   const loadingStatus = state.dexDetailsLoading
     ? ` · Loading details ${state.dexDetailProgress.toLocaleString()} / ${state.dex.length.toLocaleString()} (results are partial)`
     : "";
-  $("#dex-status").textContent = `${rows.length.toLocaleString()} match(es)${loadingStatus} · ${filtered.length.toLocaleString()} entries in search scope · ${state.dex.length.toLocaleString()} total · ${activeFilters} filter(s) applied${state.hideSpecialPokemon ? " · special Pokémon hidden" : ""}${failureCount ? ` · ${failureCount} detail request(s) failed` : ""}`;
+  const staleCacheStatus = state.staleCacheUrls.size
+    ? ` | Showing saved data for ${state.staleCacheUrls.size.toLocaleString()} request(s) because PokeAPI is unavailable`
+    : "";
+  const retryDetails = failureCount && !state.dexDetailsLoading
+    ? ` <button class="text-button" type="button" data-retry-dex-details>Retry failed details</button>`
+    : "";
+  $("#dex-status").innerHTML = `${rows.length.toLocaleString()} match(es)${loadingStatus} | ${filtered.length.toLocaleString()} entries in search scope | ${state.dex.length.toLocaleString()} total | ${activeFilters} filter(s) applied${state.hideSpecialPokemon ? " | special Pokemon hidden" : ""}${failureCount ? ` | ${failureCount} detail request(s) failed` : ""}${staleCacheStatus}${retryDetails}`;
 }
 
 function moveEffectText(detail) {
@@ -886,7 +919,7 @@ function renderDexMoveSet(id, version, items, loaded, total) {
   const groupMarkup = groups.map(([category, label]) => {
     const moves = visibleItems.filter((item) => item.detail?.damage_class?.name === category);
     const emptyLabel = loaded < total ? "Loading moves…" : query ? "No matching moves." : `No ${category} moves.`;
-    return `<section class="dex-move-group"><h4>${label} <span>${moves.length}</span></h4><div class="dex-move-cards">${moves.length ? moves.map(({ detail }) => `<article class="dex-move-card"><div class="dex-move-title"><span class="dex-move-name"><strong>${escapeHTML(titleCase(detail.name))}</strong><span class="type-pill" style="--type-color:${TYPE_COLORS[detail.type.name] || "#8793a7"}">${escapeHTML(titleCase(detail.type.name))}</span></span><span>${detail.power ?? "—"} power</span></div><p>${escapeHTML(moveEffectText(detail))}</p></article>`).join("") : `<p class="muted">${emptyLabel}</p>`}</div></section>`;
+    return `<section class="dex-move-group"><h4>${label} <span>${moves.length}</span></h4><div class="dex-move-cards">${moves.length ? moves.map(({ detail }) => `<article class="dex-move-card"><div class="dex-move-title"><span class="dex-move-name"><span class="type-pill" style="--type-color:${TYPE_COLORS[detail.type.name] || "#8793a7"}">${escapeHTML(titleCase(detail.type.name))}</span><strong>${escapeHTML(titleCase(detail.name))}</strong></span><span>${detail.power ?? "—"} power</span></div><p>${escapeHTML(moveEffectText(detail))}</p></article>`).join("") : `<p class="muted">${emptyLabel}</p>`}</div></section>`;
   }).join("");
   target.innerHTML = `<div class="dex-move-groups">${groupMarkup}</div>${visibleItems.some((item) => item.error) ? `<p class="error-text">${visibleItems.filter((item) => item.error).length} move detail(s) could not be loaded.</p>` : ""}${loaded < total ? `<p class="muted dex-move-progress">Loading move details ${loaded} / ${total}…</p>` : ""}`;
 }
@@ -1278,28 +1311,11 @@ function saveActiveTeam() {
   showToast(`${active.name} saved`);
 }
 
-function formatShowdownSpeciesName(name) {
-  const normalizedName = String(name || "").toLowerCase().replace(/\s+/g, "-");
-  const showdownName = POKEAPI_SPECIES_TO_SHOWDOWN.get(normalizedName);
-  return showdownName ? showdownName.split("-").map(titleCase).join("-") : titleCase(name);
-}
-
 function formatShowdownSet(member) {
-  const data = state.listDetails.get(member.id) || state.dex.find((entry) => entry.id === member.id);
-  const name = data?.name ? formatShowdownSpeciesName(data.name) : `Pokémon ${member.id}`;
-  const item = member.item ? ` @ ${titleCase(member.item)}` : "";
-  const lines = [`${name}${item}`];
-  if (member.ability) lines.push(`Ability: ${titleCase(member.ability)}`);
+  const data = state.listDetails.get(member.id) || state.dexMetadata.get(member.id) || state.dex.find((entry) => entry.id === member.id);
+  const name = data?.name || `Pokemon ${member.id}`;
   const level = state.sharedLevel ? state.teamLevel : member.level;
-  if (level !== 50) lines.push(`Level: ${level}`);
-  const evs = STAT_KEYS.filter((key) => member.evs[key] > 0).map((key) => `${member.evs[key]} ${STAT_LABELS[key]}`);
-  if (evs.length) lines.push(`EVs: ${evs.join(" / ")}`);
-  const nature = NATURES.find(([natureName]) => natureName.toLowerCase() === member.nature)?.[0] || "Hardy";
-  lines.push(`${nature} Nature`);
-  const ivs = STAT_KEYS.filter((key) => member.ivs[key] !== 31).map((key) => `${member.ivs[key]} ${STAT_LABELS[key]}`);
-  if (ivs.length) lines.push(`IVs: ${ivs.join(" / ")}`);
-  member.moves.filter(Boolean).forEach((move) => lines.push(`- ${titleCase(move)}`));
-  return lines.join("\n");
+  return formatTeamSet(member, name, level);
 }
 
 function exportActiveTeam() {
@@ -1307,50 +1323,11 @@ function exportActiveTeam() {
 }
 
 function parseShowdownTeam(text) {
-  const statKeys = { hp: "hp", atk: "attack", attack: "attack", def: "defense", defense: "defense", spa: "special-attack", "sp. atk": "special-attack", spd: "special-defense", "sp. def": "special-defense", spe: "speed", speed: "speed" };
-  const blocks = text.trim().split(/\n\s*\n/).filter(Boolean);
-  if (!blocks.length) throw new Error("Paste at least one Pokémon set to import.");
-  if (blocks.length > 12) throw new Error("A team can contain at most 12 Pokémon.");
-  return blocks.map((block) => {
-    const lines = block.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    const header = lines.shift() || "";
-    const itemMatch = header.match(/\s+@\s+(.+)$/);
-    const rawPokemonText = (itemMatch ? header.slice(0, itemMatch.index) : header).trim();
-    const names = [rawPokemonText.replace(/\s+\([^)]*\)\s*$/, "").trim(), ...[...rawPokemonText.matchAll(/\(([^)]+)\)/g)].map((match) => match[1]).reverse()];
-    const entry = names.map((name) => {
-      const normalizedName = name.toLowerCase().replace(/\s+/g, "-");
-      const pokeApiName = SHOWDOWN_SPECIES_TO_POKEAPI.get(normalizedName) || normalizedName;
-      return state.dex.find((pokemon) => pokemon.name.toLowerCase() === pokeApiName)
-        || state.dex.find((pokemon) => pokemon.name.toLowerCase() === normalizedName)
-        || state.dex.find((pokemon) => pokemon.name.toLowerCase() === name.toLowerCase());
-    }).find(Boolean);
-    const pokemonText = names[0];
-    if (!entry) throw new Error(`Pokémon not found: ${pokemonText}`);
-    const member = makeMember(entry.id, state.listDetails.get(entry.id) || { abilities: [] });
-    member.item = itemMatch ? itemMatch[1].trim().toLowerCase().replace(/\s+/g, "-") : "";
-    const evs = {};
-    const ivs = {};
-    const moves = [];
-    for (const line of lines) {
-      const nature = line.match(/^([a-z-]+) nature$/i);
-      if (nature) member.nature = nature[1].toLowerCase();
-      else if (/^Ability:\s*/i.test(line)) member.ability = line.replace(/^Ability:\s*/i, "").toLowerCase().replace(/\s+/g, "-");
-      else if (/^Level:\s*/i.test(line)) member.level = Math.min(100, Math.max(1, Number(line.replace(/^Level:\s*/i, "")) || 50));
-      else if (/^EVs:\s*/i.test(line) || /^IVs:\s*/i.test(line)) {
-        const isIvs = /^IVs:/i.test(line);
-        const target = isIvs ? ivs : evs;
-        const body = line.slice(line.indexOf(":") + 1);
-        for (const match of body.matchAll(/(\d+)\s+([a-z. ]+?)(?=\s*\/|$)/gi)) {
-          const key = statKeys[match[2].trim().toLowerCase()];
-          if (key) target[key] = Number(match[1]);
-        }
-      } else if (line.startsWith("-")) moves.push(line.slice(1).trim().toLowerCase().replace(/\s+/g, "-"));
-    }
-    member.evs = normalizeEvs(evs);
-    member.ivs = cleanStatValues(ivs, 31, 31);
-    member.moves = Array.from({ length: 4 }, (_, index) => moves[index] || "");
-    return member;
-  });
+  const catalog = state.dex.map((entry) => ({
+    ...entry,
+    ...(state.listDetails.get(entry.id) || state.dexMetadata.get(entry.id) || {}),
+  }));
+  return parseTeamSet(text, catalog, state.teamLevel);
 }
 
 function importActiveTeam() {
@@ -1415,50 +1392,8 @@ function cleanStatValues(values, fallback, max) {
   }));
 }
 
-const MEGA_STONE_STEMS = {
-  abomasnow: "abomasite",
-  alakazam: "alakazite",
-  altaria: "altarianite",
-  audino: "audinite",
-  banette: "banettite",
-  blastoise: "blastoisinite",
-  diancie: "diancite",
-  glalie: "glalitite",
-  garchomp: "garchompite",
-  gallade: "galladite",
-  heracross: "heracronite",
-  lopunny: "lopunnite",
-  lucario: "lucarionite",
-  manectric: "manectite",
-  mewtwo: "mewtwonite",
-  raichu: "raichunite",
-  salamence: "salamencite",
-  sableye: "sablenite",
-  sceptile: "sceptilite",
-  sharpedo: "sharpedonite",
-  slowbro: "slowbronite",
-  houndoom: "houndoominite",
-};
-
-function megaStoneForPokemon(name) {
-  const match = String(name || "").toLowerCase().match(/^(.+?)(?:-(?:alola|galar|hisui|paldea))?-mega(?:-([xyz]))?$/);
-  if (!match || match[1] === "rayquaza") return "";
-  const baseName = match[1];
-  const stem = MEGA_STONE_STEMS[baseName] || `${baseName.replace(/e$/, "")}ite`;
-  return match[2] ? `${stem}-${match[2]}` : stem;
-}
-
 function makeMember(id, data) {
-  return {
-    id,
-    level: state.teamLevel,
-    ability: data.abilities[0]?.name || "",
-    item: megaStoneForPokemon(data.name),
-    nature: "hardy",
-    evs: cleanStatValues({}, 0, 252),
-    ivs: cleanStatValues({}, 31, 31),
-    moves: Array(4).fill(""),
-  };
+  return createTeamMember(id, data, state.teamLevel);
 }
 
 async function addToTeam(id, teamId = state.activeTeamId) {
@@ -1588,8 +1523,12 @@ function renderTeam() {
     const moves = [0, 1, 2, 3].map((moveIndex) => {
       const selected = member.moves[moveIndex] || "";
       const selectedMove = availableMoves.find((move) => move.name === selected);
-      const type = state.moveDetailCache.get(selectedMove?.url)?.type?.name;
-      return `<button class="move-select selector-trigger" type="button" data-action="open-selector" data-kind="move" data-index="${index}" data-move-index="${moveIndex}" aria-label="Choose move ${moveIndex + 1} for ${escapeHTML(data.name)}"><span>${escapeHTML(selected ? titleCase(selected) : `Choose move ${moveIndex + 1}`)}</span>${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}</button><div class="move-effect" id="move-effect-${index}-${moveIndex}"></div>`;
+      const detail = state.moveDetailCache.get(selectedMove?.url);
+      const type = detail?.type?.name;
+      const preview = selected
+        ? `<span class="move-select-detail" id="move-effect-${index}-${moveIndex}">${detail ? selectedMoveDetailMarkup(detail) : `<span class="move-select-loading">Loading move details?</span>`}</span>`
+        : "";
+      return `<button class="move-select selector-trigger${selected ? " has-move" : ""}" type="button" data-action="open-selector" data-kind="move" data-index="${index}" data-move-index="${moveIndex}" aria-label="${selected ? "Change" : "Choose"} move ${moveIndex + 1} for ${escapeHTML(data.name)}"><span class="move-select-content"><span class="move-select-heading">${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}<strong>${escapeHTML(selected ? titleCase(selected) : `Choose move ${moveIndex + 1}`)}</strong><span class="move-select-chevron" aria-hidden="true">?</span></span>${preview}</span></button>`;
     }).join("");
     const gen = Math.min(VERSION_OPTIONS.findIndex(([version]) => version === state.version) + 1, 9);
     const expanded = state.expandedTeamMembers.has(member.id);
@@ -1647,6 +1586,13 @@ function renderTeam() {
     try { await renderSelectedAbilityInfo(index); }
     catch (error) { showToast(`Ability details unavailable: ${error.message}`); }
   });
+}
+
+function selectedMoveDetailMarkup(detail) {
+  const category = titleCase(detail.damage_class?.name || "Move");
+  const power = detail.power == null ? (detail.damage_class?.name === "status" ? "Status" : "—") : `${detail.power} power`;
+  const accuracy = detail.accuracy == null ? "" : `${detail.accuracy}% accuracy`;
+  return `<span class="move-select-meta"><span>${escapeHTML(category)}</span><span>${escapeHTML(power)}</span>${accuracy ? `<span>${escapeHTML(accuracy)}</span>` : ""}</span><span class="move-select-effect">${escapeHTML(moveEffectText(detail))}</span>`;
 }
 
 function renderTeamCalculatorSummary() {
@@ -1834,11 +1780,10 @@ async function renderSelectedMoveInfo(index, moveIndex, moveName) {
   if (!move) return;
   const detail = await getJSON(move.url);
   if (state.team[index] !== member) return;
-  const effect = moveEffectText(detail);
+  state.moveDetailCache.set(move.url, detail);
   const target = $(`#move-effect-${index}-${moveIndex}`);
   if (!target || member.moves[moveIndex] !== moveName) return;
-  const type = detail.type?.name;
-  target.innerHTML = `<div class="move-detail"><div class="move-summary">${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}<strong>${escapeHTML(titleCase(moveName))} · ${escapeHTML(detail.power ?? "—")} power · ${escapeHTML(detail.accuracy ?? "—")}% acc</strong></div><p>${escapeHTML(effect)}</p></div>`;
+  target.innerHTML = selectedMoveDetailMarkup(detail);
 }
 
 async function renderSelectedAbilityInfo(index) {
@@ -1923,6 +1868,10 @@ function handleTeamChange(event) {
 
 function initializeEvents() {
   document.addEventListener("error", handlePokemonImageError, true);
+  $("#dex-status").addEventListener("click", (event) => {
+    if (event.target.closest("[data-retry-catalog]")) void loadCatalog();
+    if (event.target.closest("[data-retry-dex-details]")) void retryFailedDexMetadata();
+  });
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => switchView(tab.dataset.view)));
   $$("[data-open-pokedex]").forEach((button) => button.addEventListener("click", () => switchView("pokedex")));
   initializeColumnVisibility();

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateStats, generationForId, getMovesForVersion, isSpecialPokemon, matchesDexFilter, matchesPokemonFormRule, normalizeEvs, speciesIdFromUrl, typeEffectiveness } from "../domain.mjs";
+import { calculateStats, generationForId, getMovesForVersion, isPokemonIncludedBySpeciesRules, isSpecialPokemon, matchesDexFilter, matchesPokemonFormRule, megaStoneForPokemon, normalizeEvs, speciesIdFromUrl, typeEffectiveness } from "../domain.mjs";
+import { createTeamMember, formatShowdownSet, parseShowdownTeam } from "../team-format.mjs";
 
 test("calculates modern level-50 stats and applies nature only to non-HP stats", () => {
   const baseStats = {
@@ -64,13 +65,15 @@ test("multi-value dex filters use any-match semantics and numeric ranges", () =>
     evolutionStage: 2,
     previousEvolution: "pichu",
     evolvesInto: ["raichu"],
-    moves: [{ name: "thunderbolt" }],
+    moves: [{ name: "thunderbolt" }, { name: "weather-ball" }],
   };
   assert.equal(matchesDexFilter(pikachu, "types", "fire, electric"), true);
   assert.equal(matchesDexFilter(pikachu, "abilities", "levitate, lightning"), true);
   assert.equal(matchesDexFilter(pikachu, "speed", ">=90"), true);
   assert.equal(matchesDexFilter(pikachu, "bst", "300-330"), true);
   assert.equal(matchesDexFilter(pikachu, "moves", "thunder, ice"), true);
+  assert.equal(matchesDexFilter(pikachu, "moves", { operator: "contains", value: "Weather Ball" }), true);
+  assert.equal(matchesDexFilter(pikachu, "moves", "Weather Ball"), true);
   assert.equal(matchesDexFilter(pikachu, "eggGroups", "monster"), false);
   assert.equal(matchesDexFilter(pikachu, "types", { selectedValues: ["electric"] }), true);
   assert.equal(matchesDexFilter(pikachu, "abilities", { selectedValues: ["static"] }), true);
@@ -108,6 +111,47 @@ test("species rules include Mega forms without crossing into regional forms", ()
   assert.equal(matchesPokemonFormRule("raichu-alola", "raichu-alola"), true);
   assert.equal(matchesPokemonFormRule("raichu", "raichu-alola"), false);
   assert.equal(matchesPokemonFormRule("raichu-mega-y", "raichu-alola"), false);
+  assert.equal(isPokemonIncludedBySpeciesRules("charizard-mega-x", ["charizard"], "blacklist"), false);
+  assert.equal(isPokemonIncludedBySpeciesRules("charizard-alola", ["charizard"], "blacklist"), true);
+  assert.equal(isPokemonIncludedBySpeciesRules("raichu-alola", ["raichu-alola"], "whitelist"), true);
+  assert.equal(isPokemonIncludedBySpeciesRules("raichu", ["raichu-alola"], "whitelist"), false);
+  assert.equal(isPokemonIncludedBySpeciesRules("pikachu", [], "blacklist"), true);
+  assert.equal(isPokemonIncludedBySpeciesRules("pikachu", [], "whitelist"), false);
+});
+
+test("chooses Mega Stones for base Mega forms and X/Y/Z variants", () => {
+  assert.equal(megaStoneForPokemon("charizard-mega-x"), "charizardite-x");
+  assert.equal(megaStoneForPokemon("charizard-mega-y"), "charizardite-y");
+  assert.equal(megaStoneForPokemon("sceptile-mega"), "sceptilite");
+  assert.equal(megaStoneForPokemon("raichu-mega-y"), "raichunite-y");
+  assert.equal(megaStoneForPokemon("garchomp-mega-z"), "garchompite-z");
+  assert.equal(megaStoneForPokemon("rayquaza-mega"), "");
+  assert.equal(megaStoneForPokemon("charizard"), "");
+  assert.equal(createTeamMember(6, { name: "charizard-mega-x" }).item, "charizardite-x");
+});
+
+test("round-trips a Showdown team set including form, item, stats, nature, and moves", () => {
+  const catalog = [{ id: 101, name: "indeedee-female", abilities: [{ name: "psychic-surge" }] }];
+  const member = createTeamMember(101, catalog[0], 50);
+  member.item = "sitrus-berry";
+  member.level = 72;
+  member.nature = "timid";
+  member.evs = { hp: 4, attack: 0, defense: 0, "special-attack": 252, "special-defense": 0, speed: 252 };
+  member.ivs = { hp: 31, attack: 0, defense: 31, "special-attack": 31, "special-defense": 31, speed: 31 };
+  member.moves = ["psychic", "follow-me", "helping-hand", "protect"];
+
+  const exported = formatShowdownSet(member, catalog[0].name, member.level);
+  const [imported] = parseShowdownTeam(exported, catalog);
+  assert.match(exported, /^Indeedee-F @ Sitrus Berry/m);
+  assert.equal(imported.id, 101);
+  assert.equal(imported.item, "sitrus-berry");
+  assert.equal(imported.level, 72);
+  assert.equal(imported.ability, "psychic-surge");
+  assert.equal(imported.nature, "timid");
+  assert.equal(imported.evs.hp, 4);
+  assert.equal(imported.evs["special-attack"], 252);
+  assert.equal(imported.ivs.attack, 0);
+  assert.deepEqual(imported.moves, ["psychic", "follow-me", "helping-hand", "protect"]);
 });
 
 test("returns learnset entries for the selected version group or all groups in National Dex", () => {

@@ -153,11 +153,12 @@ export function matchesDexFilter(data, key, rawFilter) {
       return value === target;
     }
 
-    const normalizedValues = values.map((value) => value.toLowerCase());
-    if (operator === "notContains") return normalizedValues.every((value) => !value.includes(filter));
-    if (operator === "equals") return normalizedValues.some((value) => value === filter);
-    if (operator === "notEquals") return normalizedValues.every((value) => value !== filter);
-    return normalizedValues.some((value) => value.includes(filter));
+    const normalizedFilter = normalizeDexSearchText(filter);
+    const normalizedValues = values.map(normalizeDexSearchText);
+    if (operator === "notContains") return normalizedValues.every((value) => !value.includes(normalizedFilter));
+    if (operator === "equals") return normalizedValues.some((value) => value === normalizedFilter);
+    if (operator === "notEquals") return normalizedValues.every((value) => value !== normalizedFilter);
+    return normalizedValues.some((value) => value.includes(normalizedFilter));
   }
 
   const filter = String(rawFilter).trim().toLowerCase();
@@ -167,8 +168,12 @@ export function matchesDexFilter(data, key, rawFilter) {
     return numericFilterMatches(value, filter);
   }
   const values = dexFilterValues(data, key);
-  const filters = filter.split(",").map((value) => value.trim()).filter(Boolean);
-  return values.some((value) => filters.some((part) => String(value).toLowerCase().includes(part)));
+  const filters = filter.split(",").map(normalizeDexSearchText).filter(Boolean);
+  return values.some((value) => filters.some((part) => normalizeDexSearchText(value).includes(part)));
+}
+
+function normalizeDexSearchText(value) {
+  return String(value ?? "").trim().toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
 }
 
 const NUMERIC_FILTER_KEYS = new Set([
@@ -239,6 +244,28 @@ export function matchesPokemonFormRule(name, rule) {
   return pokemonName === ruleName
     || pokemonName === `${ruleName}-mega`
     || pokemonName.startsWith(`${ruleName}-mega-`);
+}
+
+export function isPokemonIncludedBySpeciesRules(name, rules = [], mode = "blacklist") {
+  const isListed = rules.some((rule) => matchesPokemonFormRule(name, rule));
+  return mode === "whitelist" ? isListed : !isListed;
+}
+
+const MEGA_STONE_STEMS = {
+  abomasnow: "abomasite", alakazam: "alakazite", altaria: "altarianite", audino: "audinite",
+  banette: "banettite", blastoise: "blastoisinite", diancie: "diancite", glalie: "glalitite",
+  garchomp: "garchompite", gallade: "galladite", heracross: "heracronite", houndoom: "houndoominite",
+  lopunny: "lopunnite", lucario: "lucarionite", manectric: "manectite", mewtwo: "mewtwonite",
+  raichu: "raichunite", salamence: "salamencite", sableye: "sablenite", sceptile: "sceptilite",
+  sharpedo: "sharpedonite", slowbro: "slowbronite",
+};
+
+export function megaStoneForPokemon(name) {
+  const match = String(name || "").toLowerCase().match(/^(.+?)(?:-(?:alola|galar|hisui|paldea))?-mega(?:-([xyz]))?$/);
+  if (!match || match[1] === "rayquaza") return "";
+  const baseName = match[1];
+  const stem = MEGA_STONE_STEMS[baseName] || `${baseName.replace(/e$/, "")}ite`;
+  return match[2] ? `${stem}-${match[2]}` : stem;
 }
 
 export function getMovesForVersion(moves, version) {
