@@ -1526,9 +1526,9 @@ function renderTeam() {
       const detail = state.moveDetailCache.get(selectedMove?.url);
       const type = detail?.type?.name;
       const preview = selected
-        ? `<span class="move-select-detail" id="move-effect-${index}-${moveIndex}">${detail ? selectedMoveDetailMarkup(detail) : `<span class="move-select-loading">Loading move details?</span>`}</span>`
+        ? `<span class="move-select-detail" id="move-effect-${index}-${moveIndex}">${detail ? selectedMoveDetailMarkup(detail) : `<span class="move-select-loading">Loading move details...</span>`}</span>`
         : "";
-      return `<button class="move-select selector-trigger${selected ? " has-move" : ""}" type="button" data-action="open-selector" data-kind="move" data-index="${index}" data-move-index="${moveIndex}" aria-label="${selected ? "Change" : "Choose"} move ${moveIndex + 1} for ${escapeHTML(data.name)}"><span class="move-select-content"><span class="move-select-heading">${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}<strong>${escapeHTML(selected ? titleCase(selected) : `Choose move ${moveIndex + 1}`)}</strong><span class="move-select-chevron" aria-hidden="true">?</span></span>${preview}</span></button>`;
+      return `<div class="move-slot"><button class="move-select selector-trigger${selected ? " has-move" : ""}" type="button" data-action="open-selector" data-kind="move" data-index="${index}" data-move-index="${moveIndex}" aria-label="${selected ? "Change" : "Choose"} move ${moveIndex + 1} for ${escapeHTML(data.name)}"><span class="move-select-content"><span class="move-select-heading">${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}<strong>${escapeHTML(selected ? titleCase(selected) : `Choose move ${moveIndex + 1}`)}</strong></span>${preview}</span></button>${selected ? `<button class="icon-button danger move-clear" type="button" data-action="clear-move" data-index="${index}" data-move-index="${moveIndex}" aria-label="Remove ${escapeHTML(titleCase(selected))}" title="Remove move">&#215;</button>` : ""}</div>`;
     }).join("");
     const gen = Math.min(VERSION_OPTIONS.findIndex(([version]) => version === state.version) + 1, 9);
     const expanded = state.expandedTeamMembers.has(member.id);
@@ -1550,14 +1550,12 @@ function renderTeam() {
       </div>
       <div class="team-card-body" id="team-details-${member.id}" ${expanded ? "" : "hidden"}>
         <div class="set-column">
+          ${state.sharedLevel ? "" : `<label class="set-label">Level</label><input class="set-number" type="number" min="1" max="100" value="${member.level}" data-field="level" data-index="${index}" aria-label="Level for ${escapeHTML(data.name)}">`}
           <label class="set-label">Ability</label>
           <select class="set-select" data-field="ability" data-index="${index}" aria-label="Ability for ${escapeHTML(data.name)}">${abilities}</select>
-          <label class="set-label" for="item-${member.id}">Held item</label>
-          <button class="set-select item-select selector-trigger" id="item-${member.id}" type="button" data-action="open-selector" data-kind="item" data-index="${index}" aria-label="Choose held item for ${escapeHTML(data.name)}"><span>${escapeHTML(member.item ? titleCase(member.item) : "Choose item")}</span><span aria-hidden="true">⌄</span></button>
           <div class="ability-effect" id="ability-effect-${index}"></div>
           <label class="set-label">Nature</label>
           <select class="set-select" data-field="nature" data-index="${index}" aria-label="Nature for ${escapeHTML(data.name)}" ${gen < 3 ? "disabled" : ""}>${NATURES.map(([name, up, down]) => `<option value="${name.toLowerCase()}" ${member.nature === name.toLowerCase() ? "selected" : ""}>${name}${up ? ` (+${STAT_LABELS[up]}, −${STAT_LABELS[down]})` : ""}</option>`).join("")}</select>
-          ${state.sharedLevel ? "" : `<label class="set-label">Level</label><input class="set-number" type="number" min="1" max="100" value="${member.level}" data-field="level" data-index="${index}" aria-label="Level for ${escapeHTML(data.name)}">`}
           <label class="set-label">EVs <span data-ev-total="${index}">(${evTotal} / 510 total · 252 max/stat)</span></label>
           ${renderStatInputs(index, "evs", member.evs, 252)}
           <label class="set-label">IVs <span>(max 31)</span></label>
@@ -1566,6 +1564,8 @@ function renderTeam() {
           <div class="calculated-stats base-stat-row" aria-label="${escapeHTML(data.name)} base stats">${STAT_KEYS.map((key) => `<span class="stat-chip">${STAT_LABELS[key]} <strong>${data.stats[key] ?? 0}</strong></span>`).join("")}</div>
         </div>
         <div class="set-column">
+          <label class="set-label" for="item-${member.id}">Held item</label>
+          <button class="set-select item-select selector-trigger" id="item-${member.id}" type="button" data-action="open-selector" data-kind="item" data-index="${index}" aria-label="Choose held item for ${escapeHTML(data.name)}"><span>${escapeHTML(member.item ? titleCase(member.item) : "Choose item")}</span><span aria-hidden="true">⌄</span></button>
           <label class="set-label">Moves · ${escapeHTML(titleCase(state.version))}</label>
           ${moves || '<p class="muted">No learnable moves for this version.</p>'}
         </div>
@@ -2002,6 +2002,13 @@ function initializeEvents() {
     const index = Number(button.dataset.index);
     if (button.dataset.action === "open-selector") {
       void openTeamSelector(button.dataset.kind, index, Number(button.dataset.moveIndex || 0));
+    } else if (button.dataset.action === "clear-move") {
+      const member = state.team[index];
+      const moveIndex = Number(button.dataset.moveIndex);
+      if (!member || moveIndex < 0 || moveIndex >= member.moves.length) return;
+      member.moves[moveIndex] = "";
+      persistTeam();
+      renderTeam();
     } else if (button.dataset.action === "remove") {
       state.expandedTeamMembers.delete(state.team[index]?.id);
       state.team.splice(index, 1);

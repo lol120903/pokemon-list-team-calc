@@ -55,7 +55,7 @@
 .dex-move-card p { min-width: 0; max-width: 100%; margin: 5px 0 0; color: var(--text-secondary); font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
 .dex-move-progress { margin: 0; }
 .move-expand { margin: 0; white-space: nowrap; }
-.dex-table td { padding: 7px 10px; border-top: 1px solid rgba(154, 168, 187, .1); color: #c8d2e0; width: 1%; white-space: nowrap; vertical-align: middle; }
+.dex-table td { padding: 7px 10px; border-top: 1px solid rgba(154, 168, 187, .1); color: #e8edf5; width: 1%; white-space: nowrap; vertical-align: middle; }
 .dex-table tbody tr:hover { background: rgba(121, 185, 255, .055); }
 .dex-table tbody tr.dex-pokemon-row { cursor: pointer; }
 .dex-table tbody tr.dex-pokemon-row:hover { background: rgba(255, 107, 114, .09); }
@@ -122,7 +122,7 @@
 .column-menu-hint { margin-bottom: 0; }
 .column-menu-actions { justify-content: flex-end; margin-top: 11px; }
 .column-menu-actions .button { min-width: 68px; }
-.mini-abilities { color: #a9b5c5; text-transform: capitalize; }
+.mini-abilities { color: #e0e7f0; text-transform: capitalize; }
 .empty-cell { height: 100px; color: var(--muted) !important; text-align: center; }
 .generation-select { margin-left: 0; }
 .generation-select select { min-width: 150px; }

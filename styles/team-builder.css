@@ -171,12 +171,15 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .calculated-stats { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .stat-chip { padding: 4px 6px; border-radius: 5px; background: #202c3d; color: var(--text-secondary); font-size: 12px; }
 .stat-chip strong { color: #f3f6fa; }
-.move-select { display: block; width: 100%; min-width: 0; margin: 0 0 7px; padding: 0; border: 1px solid var(--control-border); border-radius: 9px; background: #141d2b; color: var(--text-primary); font-size: 13px; text-align: left; transition: border-color .15s ease, background .15s ease; }
+.move-slot { position: relative; min-width: 0; margin-bottom: 7px; }
+.move-select { display: block; width: 100%; min-width: 0; padding: 0; border: 1px solid var(--control-border); border-radius: 9px; background: #141d2b; color: var(--text-primary); font-size: 13px; text-align: left; transition: border-color .15s ease, background .15s ease; }
 .move-select-content { display: grid; gap: 7px; padding: 9px 10px; }
 .move-select-heading { display: flex; min-width: 0; align-items: center; gap: 7px; }
 .move-select-heading strong { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
-.move-select-chevron { flex: 0 0 auto; color: var(--muted); font-size: 15px; }
-.move-select:not(.has-move) .move-select-content { min-height: 38px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.move-select:not(.has-move) .move-select-content { min-height: 38px; align-items: center; }
+.move-select.has-move .move-select-heading { padding-right: 36px; }
+.move-clear { position: absolute; z-index: 1; top: 6px; right: 6px; box-sizing: border-box; width: 30px; height: 30px; min-width: 30px; min-height: 30px; padding: 0; border: 1px solid rgba(255, 112, 120, .24); border-radius: 8px; background: rgba(255, 112, 120, .1); color: #ff9a9f; font-size: 17px; font-weight: 600; line-height: 1; }
+.move-clear:hover, .move-clear:focus-visible { border-color: #ff7078; background: rgba(255, 112, 120, .2); color: #ffd6d8; }
 .move-select-detail { display: grid; gap: 6px; padding-top: 7px; border-top: 1px solid rgba(154, 168, 187, .13); }
 .move-select-meta { display: flex; flex-wrap: wrap; gap: 5px; color: var(--text-secondary); font-size: 10px; font-weight: 700; }
 .move-select-meta > span { padding: 2px 6px; border: 1px solid rgba(154, 168, 187, .12); border-radius: 999px; background: rgba(255, 255, 255, .035); }
