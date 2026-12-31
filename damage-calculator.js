@@ -9,24 +9,27 @@ const VERSION_GENERATIONS = {
   "black-white": 5, "x-y": 6, "sun-moon": 7, "sword-shield": 8, "scarlet-violet": 9,
 };
 const GENERATION_LABELS = ["Red / Blue", "Gold / Silver", "Ruby / Sapphire", "Diamond / Pearl", "Black / White", "X / Y", "Sun / Moon", "Sword / Shield", "Scarlet / Violet"];
-const STATUS_OPTIONS = [["", "Healthy"], ["brn", "Burned"], ["par", "Paralyzed"], ["psn", "Poisoned"], ["tox", "Badly poisoned"], ["slp", "Asleep"], ["frz", "Frozen"]];
+const STATUS_OPTIONS = [["", "Healthy"], ["psn", "Poisoned"], ["par", "Paralyzed"], ["slp", "Asleep"], ["frz", "Frozen"]];
 const TERRAIN_OPTIONS = ["", "Electric", "Grassy", "Psychic", "Misty"];
 const WEATHER_OPTIONS = ["", "Sun", "Rain", "Sand", "Hail", "Snow", "Harsh Sunshine", "Heavy Rain", "Strong Winds"];
 const TYPE_OPTIONS = ["", "Normal", "Fire", "Water", "Electric", "Grass", "Ice", "Fighting", "Poison", "Ground", "Flying", "Psychic", "Bug", "Rock", "Ghost", "Dragon", "Dark", "Steel", "Fairy", "Stellar"];
 const SIDE_FIELD_CONTROLS = [
-  ["isSR", "Stealth Rock", "check"], ["steelsurge", "G-Max Steelsurge", "check"],
-  ["vinelash", "Vine Lash", "check"], ["wildfire", "Wildfire", "check"],
-  ["cannonade", "Cannonade", "check"], ["volcalith", "Volcalith", "check"],
-  ["spikes", "Spikes layers", "number"], ["isReflect", "Reflect", "check"],
-  ["isLightScreen", "Light Screen", "check"], ["isProtected", "Protect", "check"],
+  ["isSR", "Stealth Rock", "check"], ["spikes", "Spikes", "number"],
+  ["isReflect", "Reflect", "check"], ["isLightScreen", "Light Screen", "check"],
+  ["isProtected", "Protect", "check"],
   ["isSeeded", "Leech Seed", "check"], ["isNightmared", "Nightmare", "check"],
-  ["isSaltCured", "Salt Cure", "check"], ["isForesight", "Foresight / Odor Sleuth", "check"],
-  ["isCharge", "Charge", "check"], ["isTailwind", "Tailwind", "check"],
-  ["isHelpingHand", "Helping Hand", "check"], ["isFlowerGift", "Flower Gift", "check"],
-  ["isPowerTrick", "Power Trick", "check"], ["isFriendGuard", "Friend Guard", "check"],
-  ["isAuroraVeil", "Aurora Veil", "check"], ["isBattery", "Battery", "check"],
-  ["isPowerSpot", "Power Spot", "check"], ["isSteelySpirit", "Steely Spirit", "check"],
-  ["isSwitching", "Switching", "switch"],
+  ["isSaltCured", "Salt Cure", "check"], ["isForesight", "Foresight", "check"],
+  ["isCharge", "Charge", "check"], ["isHelpingHand", "Helping Hand", "check"],
+  ["isTailwind", "Tailwind", "check"], ["isFlowerGift", "Flower Gift", "check"],
+  ["isPowerTrick", "Power Trick", "check"], ["isSteelySpirit", "Steely Spirit", "check"],
+  ["isFriendGuard", "Friend Guard", "check"], ["isAuroraVeil", "Aurora Veil", "check"],
+  ["isBattery", "Battery", "check"], ["isPowerSpot", "Power Spot", "check"],
+  ["isSwitching", "Switching Out", "switch"],
+];
+const EXTRA_SIDE_FIELD_CONTROLS = [
+  ["steelsurge", "G-Max Steelsurge", "check"], ["vinelash", "Vine Lash", "check"],
+  ["wildfire", "Wildfire", "check"], ["cannonade", "Cannonade", "check"],
+  ["volcalith", "Volcalith", "check"],
 ];
 const STAT_ABBREVIATIONS = { hp: "HP", atk: "Atk", def: "Def", spa: "SpA", spd: "SpD", spe: "Spe" };
 const state = {
@@ -38,6 +41,7 @@ const state = {
   generationManuallyChanged: false,
   renderTimer: 0,
   initialized: false,
+  editorPresets: { attacker: null, defender: null },
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -97,13 +101,7 @@ function evsToCalc(spread = {}) {
 }
 
 function getBoosts(side) {
-  const sideName = side === "attacker" ? "Pokémon 1" : "Pokémon 2";
-  const allStats = document.querySelector("#damage-" + side + "-all-stats")?.checked;
-  return Object.fromEntries(STAGE_STATS.map((key) => {
-    const value = Number($(`[data-damage-boost-side="${side}"][data-damage-boost-stat="${key}"]`)?.value || 0);
-    if (!Number.isInteger(value) || value < -6 || value > 6) throw new Error(`${sideName} ${STAT_LABELS[key]} stage must be between -6 and 6.`);
-    return [key, allStats ? 1 : value];
-  }));
+  return Object.fromEntries(STAGE_STATS.map((key) => [key, Number($(`[data-damage-stage-side="${side}"][data-damage-stage-stat="${key}"]`)?.value || 0)]));
 }
 
 function readInteger(selector, label, min, max) {
@@ -129,14 +127,14 @@ function renderPresets(side, selectNewPreset = false) {
   if (!element) return;
   const previous = side === "attacker" ? state.attackerPreset : state.defenderPreset;
   const allSets = sets();
-  const options = side === "defender" ? [["custom", "Custom Pokémon (default stats)"]] : [];
+  const options = [["custom", "Custom Pokémon"]];
   for (const { team, index, member } of allSets) {
     options.push([presetKey(team, index), presetLabel({ team, index, member })]);
   }
   let next = previous;
   if (!options.some(([value]) => value === next)) {
     const activePreset = allSets.find(({ team }) => team.id === state.context.activeTeamId);
-    if (side === "attacker") next = activePreset ? presetKey(activePreset.team, activePreset.index) : allSets[0] ? presetKey(allSets[0].team, allSets[0].index) : "";
+    if (side === "attacker") next = activePreset ? presetKey(activePreset.team, activePreset.index) : allSets[0] ? presetKey(allSets[0].team, allSets[0].index) : "custom";
     else {
       const attacker = getPreset(state.attackerPreset);
       const otherPreset = allSets.find((entry) => !attacker || presetKey(entry.team, entry.index) !== state.attackerPreset);
@@ -166,38 +164,126 @@ function describePreset(preset, side) {
   return fields.map(([label, value]) => `<span class="damage-set-meta"><span class="damage-set-meta-label">${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></span>`).join("");
 }
 
-function renderPresetStats(preset, side) {
-  if (!preset) return "";
-  try {
-    const gen = Generations.get(currentGeneration());
-    const name = titleCase(getPresetName(preset));
-    const species = gen.species.get(toID(name));
-    const evs = evsToCalc(preset.member.evs);
-    const ivs = spreadToCalc(preset.member.ivs);
-    const pokemon = new Pokemon(gen, name, {
-      level: levelForSide(preset, side),
-      nature: titleCase(preset.member.nature || "hardy"),
-      ability: preset.member.ability ? titleCase(preset.member.ability) : undefined,
-      item: preset.member.item ? titleCase(preset.member.item) : undefined,
-      evs,
-      ivs,
-    });
-    return '<div class="damage-set-stat-row damage-set-stat-head"><span></span><span>Base</span><span>IV</span><span>EV</span><span>Stat</span></div>' + STAT_KEYS.map((key) => '<div class="damage-set-stat-row"><strong>' + STAT_LABELS[key] + '</strong><span>' + (species?.baseStats?.[key] ?? "—") + '</span><span>' + ivs[key] + '</span><span>' + evs[key] + '</span><strong>' + pokemon.stats[key] + '</strong></div>').join("");
-  } catch {
-    return '<p class="damage-stat-error">Stats unavailable for this generation or level.</p>';
+function statTableMarkup(side, preset) {
+  const evs = evsToCalc(preset?.member.evs);
+  const ivs = spreadToCalc(preset?.member.ivs);
+  const stages = Array.from({ length: 13 }, (_, index) => index - 6)
+    .map((value) => `<option value="${value}" ${value === 0 ? "selected" : ""}>${value > 0 ? `+${value}` : value === 0 ? "0 (neutral)" : value}</option>`).join("");
+  return `<div class="damage-stat-grid" role="table" aria-label="Pokemon stats">
+    <div class="damage-stat-grid-row damage-stat-grid-head" role="row"><span>Stat</span><span>Base</span><span>IV</span><span>EV</span><span>Stage</span><span>Final</span></div>
+    ${STAT_KEYS.map((key) => `<div class="damage-stat-grid-row" role="row"><strong>${STAT_LABELS[key]}</strong><span data-stat-base="${key}">-</span><input class="text-input" type="number" min="0" max="31" step="1" value="${ivs[key]}" data-damage-iv-side="${side}" data-damage-iv-stat="${key}" aria-label="${STAT_LABELS[key]} IV"><input class="text-input" type="number" min="0" max="252" step="4" value="${evs[key]}" data-damage-ev-side="${side}" data-damage-ev-stat="${key}" aria-label="${STAT_LABELS[key]} EV"><select data-damage-stage-side="${side}" data-damage-stage-stat="${key}" aria-label="${STAT_LABELS[key]} stat stage" ${key === "hp" ? "disabled" : ""}>${stages}</select><strong data-stat-final="${key}">?</strong></div>`).join("")}
+    <div class="damage-stat-grid-row damage-stat-grid-total" role="row"><strong>Total</strong><strong data-stat-base-total>?</strong><span>-</span><strong data-stat-ev-total>0</strong><span>-</span><span>-</span></div>
+  </div>`;
+}
+
+function hydrateSideEditor(side, preset) {
+  const editor = $(`#damage-${side}-editor`);
+  if (!editor) return;
+  const gen = Generations.get(currentGeneration());
+  const member = preset?.member;
+  const name = titleCase(preset ? getPresetName(preset) : side === "attacker" ? "Pikachu" : "Charizard");
+  const species = gen.species.get(toID(name));
+  const abilities = Object.values(species?.abilities || {}).filter(Boolean);
+  const selectedAbility = member?.ability || abilities[0] || "";
+  const level = preset ? currentLevel(preset) : 50;
+  const nature = titleCase(member?.nature || "Hardy");
+  editor.innerHTML = `<div class="damage-species-row"><label class="damage-field"><span>Pok?mon</span><input id="damage-${side}-name" class="text-input" list="damage-${side}-species-options" value="${escapeHTML(name)}" autocomplete="off"></label><datalist id="damage-${side}-species-options"></datalist><div class="damage-type-readout"><span>Type</span><strong id="damage-${side}-types">?</strong></div></div>
+    <div class="damage-editor-fields">
+      <label class="damage-field"><span>Level</span><input id="damage-${side}-level" class="text-input" type="number" min="1" max="100" value="${level}"></label>
+      <label class="damage-field"><span>Tera type</span><select id="damage-${side}-tera">${selectMarkup(TYPE_OPTIONS.map((value) => [value, value || "None"]))}</select></label>
+      <label class="damage-check damage-tera-active"><input id="damage-${side}-tera-active" type="checkbox">Tera active</label>
+      <label class="damage-field"><span>Gender</span><select id="damage-${side}-gender"></select></label>
+      <label class="damage-field"><span>Nature</span><select id="damage-${side}-nature">${natureOptions(nature)}</select></label>
+      <label class="damage-field"><span>Ability</span><select id="damage-${side}-ability"></select></label>
+      <label class="damage-field"><span>Item</span><input id="damage-${side}-item" class="text-input" list="damage-${side}-item-options" value="${escapeHTML(member?.item ? titleCase(member.item) : "")}" placeholder="No item"></label>
+      <datalist id="damage-${side}-item-options"></datalist>
+      <label class="damage-field"><span>Status</span><select id="damage-${side}-status">${selectMarkup(STATUS_OPTIONS)}</select></label>
+      <label class="damage-field"><span>Current HP (%)</span><input id="damage-${side}-hp" class="text-input" type="number" min="1" max="100" value="100"></label>
+      <button class="damage-field-button damage-dynamax-toggle" type="button" data-dynamax-toggle="${side}" aria-pressed="false">Dynamax</button>
+      <input id="damage-${side}-dynamax" type="checkbox" hidden>
+    </div>
+    <div id="damage-${side}-stat-table" class="damage-set-stat-table">${statTableMarkup(side, preset)}</div>
+    <p id="damage-${side}-current-hp" class="damage-current-hp" aria-live="polite"></p>
+    <div class="damage-custom-moves" ${preset ? "hidden" : ""}><span>Custom moves</span>${Array.from({ length: 4 }, (_, index) => `<input class="text-input" list="damage-${side}-move-options" data-custom-move-side="${side}" data-custom-move-index="${index}" aria-label="Custom move ${index + 1}">`).join("")}<datalist id="damage-${side}-move-options"></datalist></div>`;
+  state.editorPresets[side] = preset ? presetKey(preset.team, preset.index) : "custom";
+  updatePokemonReadout(side, true);
+}
+
+function natureOptions(selected = "Hardy") {
+  return [...Generations.get(currentGeneration()).natures].map(({ name }) => titleCase(name)).sort((a, b) => a.localeCompare(b))
+    .map((name) => `<option value="${escapeHTML(name)}" ${name.toLowerCase() === selected.toLowerCase() ? "selected" : ""}>${escapeHTML(name)}</option>`).join("");
+}
+
+function updatePokemonReadout(side, speciesChanged = false) {
+  const nameInput = $(`#damage-${side}-name`);
+  const name = nameInput?.value.trim() || "";
+  const gen = Generations.get(currentGeneration());
+  const species = gen.species.get(toID(name));
+  const editor = $(`#damage-${side}-editor`);
+  if (!editor || !species) {
+    if (editor) {
+      $(`#damage-${side}-types`).textContent = "Unknown";
+      $(`#damage-${side}-current-hp`).textContent = "Enter a Pok?mon available in this generation.";
+    }
+    return;
   }
+  $(`#damage-${side}-types`).textContent = (species.types || []).join(" / ") || "?";
+  const gender = $(`#damage-${side}-gender`);
+  if (speciesChanged || !gender.options.length) {
+    const choices = species.gender === "M" ? [["M", "Male"]] : species.gender === "F" ? [["F", "Female"]] : species.gender === "N" ? [["N", "Genderless"]] : [["M", "Male"], ["F", "Female"]];
+    const previous = gender.value;
+    gender.innerHTML = choices.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+    gender.value = choices.some(([value]) => value === previous) ? previous : choices[0][0];
+  }
+  if (speciesChanged) {
+    const ability = $(`#damage-${side}-ability`);
+    const abilities = Object.values(species.abilities || {}).filter(Boolean);
+    const previous = ability.value;
+    ability.innerHTML = abilities.map((value) => `<option value="${escapeHTML(value)}">${escapeHTML(titleCase(value))}</option>`).join("");
+    ability.value = abilities.includes(previous) ? previous : abilities[0] || "";
+  }
+  try {
+    const pokemon = pokemonForSide(gen, side);
+    let baseTotal = 0;
+    let evTotal = 0;
+    for (const key of STAT_KEYS) {
+      const base = species.baseStats?.[key] ?? 0;
+      const ev = Number($(`[data-damage-ev-side="${side}"][data-damage-ev-stat="${key}"]`).value);
+      const stage = Number($(`[data-damage-stage-side="${side}"][data-damage-stage-stat="${key}"]`).value);
+      const final = Math.floor(pokemon.stats[key] * (key === "hp" ? 1 : stage >= 0 ? (2 + stage) / 2 : 2 / (2 - stage)));
+      baseTotal += base;
+      evTotal += ev;
+      $(`[data-stat-base="${key}"]`, editor).textContent = String(base);
+      $(`[data-stat-final="${key}"]`, editor).textContent = String(final);
+    }
+    $(`[data-stat-base-total]`, editor).textContent = String(baseTotal);
+    $(`[data-stat-ev-total]`, editor).textContent = String(evTotal);
+    const percent = Number($(`#damage-${side}-hp`).value);
+    const maxHp = pokemon.maxHP();
+    $(`#damage-${side}-current-hp`).textContent = `Current HP: ${Math.max(1, Math.floor(maxHp * percent / 100))} / ${maxHp} (${percent}%)`;
+  } catch (error) {
+    $(`#damage-${side}-current-hp`).textContent = error.message;
+  }
+  const dynamax = $(`#damage-${side}-dynamax`).checked;
+  const button = editor.querySelector(`[data-dynamax-toggle="${side}"]`);
+  button?.classList.toggle("is-active", dynamax);
+  button?.setAttribute("aria-pressed", String(dynamax));
+}
+
+function syncGenerationButtons() {
+  const selected = String(currentGeneration());
+  document.querySelectorAll("[data-damage-generation]").forEach((button) => {
+    const active = button.dataset.damageGeneration === selected;
+    button.classList.toggle("selected", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
 }
 
 function movePreview(side, moveName, gen) {
   try {
-    const sourceSide = side;
     const targetSide = side === "attacker" ? "defender" : "attacker";
-    const sourcePreset = getPreset(sourceSide === "attacker" ? state.attackerPreset : state.defenderPreset);
-    const targetKey = targetSide === "attacker" ? state.attackerPreset : state.defenderPreset;
-    const targetPreset = getPreset(targetKey);
-    if (!sourcePreset) return "";
-    const attacker = presetPokemon(gen, sourcePreset, sourceSide);
-    const defender = targetPreset ? presetPokemon(gen, targetPreset, targetSide) : customDefender(gen);
+    const attacker = pokemonForSide(gen, side);
+    const defender = pokemonForSide(gen, targetSide);
     const moveMode = $("#damage-move-mode").value;
     const move = new Move(gen, titleCase(moveName), {
       isCrit: $("#damage-critical").checked,
@@ -211,7 +297,7 @@ function movePreview(side, moveName, gen) {
       item: attacker.item,
       species: attacker.name,
     });
-    const result = calculate(gen, attacker, defender, move, fieldForDamage(sourceSide));
+    const result = calculate(gen, attacker, defender, move, fieldForDamage(side));
     const [min, max] = result.range();
     const hp = defender.maxHP();
     return `${(min / hp * 100).toFixed(1).replace(/\.0$/, "")}–${(max / hp * 100).toFixed(1).replace(/\.0$/, "")}%`;
@@ -223,22 +309,16 @@ function movePreview(side, moveName, gen) {
 function syncPresetPanel(side, resetMove = false) {
   const key = side === "attacker" ? state.attackerPreset : state.defenderPreset;
   const preset = getPreset(key);
-  const summary = $(`#damage-${side}-summary`);
-  const statTable = $(`#damage-${side}-stat-table`);
-  const custom = $("#damage-custom-defender");
-  if (side === "defender") {
-    if (custom) custom.hidden = Boolean(preset);
-    if (summary) {
-      summary.hidden = !preset;
-      summary.innerHTML = preset ? describePreset(preset, side) : "";
+  const editor = $(`#damage-${side}-editor`);
+  const presetKeyValue = preset ? presetKey(preset.team, preset.index) : "custom";
+  if (editor && (!state.editorPresets[side] || resetMove || state.editorPresets[side] !== presetKeyValue)) {
+    if (preset || !editor.querySelector(`#damage-${side}-name`)) hydrateSideEditor(side, preset);
+    else {
+      state.editorPresets[side] = "custom";
+      const customMoves = editor.querySelector(".damage-custom-moves");
+      if (customMoves) customMoves.hidden = false;
+      updatePokemonReadout(side);
     }
-  } else if (summary) {
-    if (preset) summary.innerHTML = describePreset(preset, side);
-    else summary.textContent = "Add a Pokémon to a saved team to use a set here.";
-  }
-  if (statTable) {
-    statTable.hidden = !preset;
-    statTable.innerHTML = preset ? renderPresetStats(preset, side) : "";
   }
   if (side === "attacker" && !state.generationManuallyChanged) {
     const generationSelect = $("#damage-generation");
@@ -247,10 +327,13 @@ function syncPresetPanel(side, resetMove = false) {
       populateGenerationData();
     }
   }
+  updatePokemonReadout(side);
   const moveChoices = $(`#damage-${side}-move-choices`);
-  const moveHeading = $("#damage-" + side + "-moves-title");
-  const moves = (preset?.member.moves || []).filter(Boolean);
-  if (moveHeading) moveHeading.textContent = preset ? `${titleCase(getPresetName(preset))}'s Moves (select one to show detailed results)` : `Pokémon ${side === "attacker" ? "1" : "2"}'s Moves`;
+  const moveHeading = $(`#damage-${side}-moves-title`);
+  const editorMoves = [...(editor?.querySelectorAll(`[data-custom-move-side="${side}"]`) || [])].map((input) => input.value.trim()).filter(Boolean);
+  const moves = (preset?.member.moves || editorMoves).filter(Boolean);
+  const name = $(`#damage-${side}-name`)?.value || (side === "attacker" ? "Pok?mon 1" : "Pok?mon 2");
+  if (moveHeading) moveHeading.textContent = `${titleCase(name)}'s Moves (select one to show damage)`;
   const selected = !resetMove && side === state.activeMoveSide && moves.includes(state.attackerMove) ? state.attackerMove : "";
   if (side === state.activeMoveSide && !selected) state.attackerMove = "";
   const gen = Generations.get(currentGeneration());
@@ -258,179 +341,162 @@ function syncPresetPanel(side, resetMove = false) {
     ? moves.map((move) => {
       const detail = gen.moves.get(toID(move));
       const type = detail?.type;
-      const moveInfo = `${detail?.category || "Move"}${detail?.basePower ? ` · ${detail.basePower} power` : ""}`;
+      const moveInfo = !detail || detail.category === "Status" ? "No power" : `${detail.basePower || "Variable"} power / ${detail.category}`;
       const preview = movePreview(side, move, gen);
       return `<button class="damage-move-choice ${selected === move ? "selected" : ""}" type="button" title="${escapeHTML(moveInfo)}" data-damage-move="${escapeHTML(move)}" data-damage-move-side="${side}" aria-pressed="${selected === move}">${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type.toLowerCase()] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}<strong>${escapeHTML(titleCase(move))}</strong><span class="damage-move-meta">${escapeHTML(moveInfo)}</span><span class="damage-move-preview">${escapeHTML(preview)}</span></button>`;
     }).join("")
-    : '<p class="muted damage-no-moves">Choose a saved set with moves to make it Pokémon 1 for this calculation.</p>';
+    : '<p class="muted damage-no-moves">Choose moves in this Pok?mon panel or select a saved set.</p>';
 }
 
 function populateGenerationData() {
   const gen = Generations.get(currentGeneration());
   const species = [...gen.species].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
-  const speciesList = $("#damage-species-options");
-  if (speciesList) speciesList.innerHTML = species.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
-  const natureSelect = $("#damage-defender-nature");
-  if (natureSelect) {
-    const natures = [...gen.natures].map(({ name }) => titleCase(name)).sort((a, b) => a.localeCompare(b));
-    const previousNature = natureSelect.value || "Hardy";
-    natureSelect.innerHTML = natures.map((name) => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join("");
-    natureSelect.value = natures.includes(previousNature) ? previousNature : "Hardy";
-  }
-  const abilities = [...gen.abilities].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
+  const moves = [...gen.moves].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
   const items = [...gen.items].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
-  const abilityList = $("#damage-ability-options");
-  const itemList = $("#damage-item-options");
-  if (abilityList) abilityList.innerHTML = abilities.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
-  if (itemList) itemList.innerHTML = items.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
   for (const side of ["attacker", "defender"]) {
+    const speciesList = $(`#damage-${side}-species-options`);
+    const moveList = $(`#damage-${side}-move-options`);
+    const itemList = $(`#damage-${side}-item-options`);
+    if (speciesList) speciesList.innerHTML = species.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
+    if (moveList) moveList.innerHTML = moves.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
+    if (itemList) itemList.innerHTML = items.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
+    const nature = $(`#damage-${side}-nature`);
+    if (nature) {
+      const previous = nature.value || "Hardy";
+      nature.innerHTML = natureOptions(previous);
+      if (![...nature.options].some((option) => option.value === previous)) nature.value = "Hardy";
+    }
     const tera = $(`#damage-${side}-tera`);
+    const teraActive = $(`#damage-${side}-tera-active`);
     const dynamax = $(`#damage-${side}-dynamax`);
-    if (tera) {
-      tera.disabled = gen.num < 9;
-      if (gen.num < 9) tera.value = "";
-    }
-    if (dynamax) {
-      dynamax.disabled = gen.num < 8;
-      if (gen.num < 8) dynamax.checked = false;
-    }
-    const gmax = document.querySelector("#damage-" + side + "-gmax");
-    if (gmax) {
-      gmax.disabled = gen.num < 8;
-      if (gen.num < 8) gmax.checked = false;
-    }
+    const gmax = $(`#damage-${side}-gmax`);
+    const dynamaxButton = document.querySelector(`[data-dynamax-toggle="${side}"]`);
+    if (tera) tera.disabled = gen.num < 9;
+    if (teraActive) teraActive.disabled = gen.num < 9;
+    if (dynamax) dynamax.disabled = gen.num < 8;
+    if (dynamaxButton) dynamaxButton.disabled = gen.num < 8;
+    if (gmax) gmax.disabled = gen.num < 8;
+    const boostedStat = $(`#damage-${side}-boosted-stat`);
+    if (boostedStat) boostedStat.innerHTML = selectMarkup([["", "No ability boost"], ["auto", "Auto"], ...STAGE_STATS.map((key) => [key, STAT_LABELS[key]])]);
+    updatePokemonReadout(side, true);
   }
-  const moveMode = $("#damage-move-mode");
+  const mode = $("#damage-move-mode");
   const zMove = $("#damage-move-mode option[value='z']");
   const maxMove = $("#damage-move-mode option[value='max']");
   if (zMove) zMove.disabled = gen.num < 7;
   if (maxMove) maxMove.disabled = gen.num < 8;
-  if (moveMode?.value === "z" && gen.num < 7 || moveMode?.value === "max" && gen.num < 8) moveMode.value = "normal";
+  if (mode?.value === "z" && gen.num < 7 || mode?.value === "max" && gen.num < 8) mode.value = "normal";
+  syncGenerationButtons();
 }
 
 function configureStaticControls() {
   const generation = $("#damage-generation");
-  generation.innerHTML = Array.from({ length: 9 }, (_, index) => [index + 1, `Generation ${index + 1} · ${GENERATION_LABELS[index]}`])
+  generation.innerHTML = Array.from({ length: 9 }, (_, index) => [index + 1, `Generation ${index + 1} ? ${GENERATION_LABELS[index]}`])
     .map(([value, label]) => `<option value="${value}">${escapeHTML(label)}</option>`).join("");
   generation.value = VERSION_GENERATIONS[state.context.version] || 9;
-  const typeOptions = [["", "Species type"], ...TYPE_OPTIONS.filter(Boolean).map((value) => [value, value])];
-  for (const side of ["attacker", "defender"]) {
-    document.querySelector("#damage-" + side + "-type1").innerHTML = selectMarkup(typeOptions);
-    document.querySelector("#damage-" + side + "-type2").innerHTML = selectMarkup(typeOptions);
-  }
-  for (const side of ["attacker", "defender"]) {
-    const sideName = side === "attacker" ? "Pokémon 1" : "Pokémon 2";
-    $(`#damage-${side}-status`).innerHTML = selectMarkup(STATUS_OPTIONS);
-    $(`#damage-${side}-tera`).innerHTML = selectMarkup(TYPE_OPTIONS.map((value) => [value, value || "No Tera type"]));
-    $(`[data-damage-boosts="${side}"]`).innerHTML = STAGE_STATS.map((key) => `<label class="damage-boost-field"><span>${STAT_LABELS[key]}</span><input type="number" min="-6" max="6" step="1" value="0" data-damage-boost-side="${side}" data-damage-boost-stat="${key}" aria-label="${sideName} ${STAT_LABELS[key]} stage"></label>`).join("");
-    $(`#damage-${side}-boosted-stat`).innerHTML = selectMarkup([["", "No ability boost"], ["auto", "Auto"], ...STAGE_STATS.map((key) => [key, STAT_LABELS[key]])]);
-    $(`#damage-${side}-gender`).innerHTML = selectMarkup([["", "Species default"], ["M", "Male"], ["F", "Female"], ["N", "Genderless"]]);
-  }
   $("#damage-weather").innerHTML = selectMarkup(WEATHER_OPTIONS.map((value) => [value, value || "No weather"]));
   $("#damage-terrain").innerHTML = selectMarkup(TERRAIN_OPTIONS.map((value) => [value, value || "No terrain"]));
-  const fieldOptions = $("#damage-side-field-options");
-  if (fieldOptions) {
-    fieldOptions.innerHTML = ["attacker", "defender"].map((side) => {
-      const pokemonLabel = side === "attacker" ? "Pokémon 1 side" : "Pokémon 2 side";
-      const controls = SIDE_FIELD_CONTROLS.map(([key, label, type]) => {
-        const name = 'data-field-side="' + side + '" data-field-key="' + key + '"';
-        if (type === "number") return '<label class="damage-field"><span>' + escapeHTML(label) + '</span><input type="number" min="0" max="3" value="0" ' + name + '></label>';
-        if (type === "switch") return '<label class="damage-field"><span>' + escapeHTML(label) + '</span><select ' + name + '><option value="">Not switching</option><option value="out">Switching out</option><option value="in">Switching in</option></select></label>';
-        return '<label class="damage-check"><input type="checkbox" ' + name + '>' + escapeHTML(label) + '</label>';
-      }).join("");
-      return '<fieldset class="damage-side-field-group"><legend>' + escapeHTML(pokemonLabel) + '</legend><div>' + controls + '</div></fieldset>';
+  renderSideFieldButtons();
+  const extraFieldOptions = $("#damage-extra-side-field-options");
+  if (extraFieldOptions) extraFieldOptions.innerHTML = ["attacker", "defender"].map((side) => {
+    const label = side === "attacker" ? "Pok?mon 1" : "Pok?mon 2";
+    const controls = EXTRA_SIDE_FIELD_CONTROLS.map(([key, name]) => `<label class="damage-check"><input type="checkbox" data-field-control data-field-side="${side}" data-field-key="${key}">${escapeHTML(name)}</label>`).join("");
+    return `<fieldset class="damage-side-field-group"><legend>${label}</legend><div>${controls}</div></fieldset>`;
+  }).join("");
+  syncFieldButtons();
+}
+
+function renderSideFieldButtons() {
+  const container = $("#damage-side-field-options");
+  if (!container) return;
+  container.innerHTML = ["attacker", "defender"].map((side) => {
+    const title = side === "attacker" ? "Pokémon 1" : "Pokémon 2";
+    const buttons = SIDE_FIELD_CONTROLS.map(([key, label, type]) => {
+      const attributes = `data-field-side="${side}" data-field-key="${key}"`;
+      if (type === "number") {
+        return `<div class="damage-side-field-control damage-spikes-control"><span>${escapeHTML(label)}</span><div role="group" aria-label="${escapeHTML(title)} Spikes layers">${[0, 1, 2, 3].map((value) => `<button class="damage-field-button" type="button" data-field-button data-field-value="${value}" ${attributes} aria-pressed="${value === 0}">${value}</button>`).join("")}</div><input type="number" min="0" max="3" value="0" hidden data-field-control ${attributes}></div>`;
+      }
+      if (type === "switch") return `<button class="damage-field-button" type="button" data-field-button data-field-value="out" ${attributes} aria-pressed="false">${escapeHTML(label)}</button><select hidden data-field-control ${attributes}><option value="">Not switching</option><option value="out">Switching out</option></select>`;
+      return `<button class="damage-field-button" type="button" data-field-button ${attributes} aria-pressed="false">${escapeHTML(label)}</button><input type="checkbox" hidden data-field-control ${attributes}>`;
     }).join("");
-  }
-  const defenderEvs = $("#damage-defender-evs");
-  const defenderIvs = $("#damage-defender-ivs");
-  defenderEvs.innerHTML = STAT_KEYS.map((key) => `<label>${STAT_ABBREVIATIONS[key]}<input type="number" min="0" max="252" step="1" value="0" data-defender-ev="${key}" aria-label="Target ${STAT_LABELS[key]} EVs"></label>`).join("");
-  defenderIvs.innerHTML = STAT_KEYS.map((key) => `<label>${STAT_ABBREVIATIONS[key]}<input type="number" min="0" max="31" step="1" value="31" data-defender-iv="${key}" aria-label="Target ${STAT_LABELS[key]} IVs"></label>`).join("");
+    return `<fieldset class="damage-side-field-group"><legend>${escapeHTML(title)}</legend><div>${buttons}</div></fieldset>`;
+  }).join("");
+  syncSideFieldButtons();
 }
 
-function typeOverrides(gen, pokemonName, side) {
-  const first = document.querySelector("#damage-" + side + "-type1").value;
-  const second = document.querySelector("#damage-" + side + "-type2").value;
-  if (!first && !second) return undefined;
-  const originalTypes = gen.species.get(toID(pokemonName))?.types || [];
-  return { types: [first || originalTypes[0], second || originalTypes[1]].filter(Boolean) };
+function syncSideFieldButtons() {
+  document.querySelectorAll("[data-field-button]").forEach((button) => {
+    const control = document.querySelector(`[data-field-control][data-field-side="${button.dataset.fieldSide}"][data-field-key="${button.dataset.fieldKey}"]`);
+    const type = SIDE_FIELD_CONTROLS.find(([key]) => key === button.dataset.fieldKey)?.[2];
+    const active = type === "number" ? control?.value === button.dataset.fieldValue
+      : type === "switch" ? control?.value === button.dataset.fieldValue
+        : Boolean(control?.checked);
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
 }
 
-function presetPokemon(gen, preset, side) {
-  const member = preset.member;
-  const prefix = `damage-${side}`;
-  const teraType = $(`#${prefix}-tera`)?.value;
-  const isDynamaxed = $(`#${prefix}-dynamax`).checked;
-  const sideName = side === "attacker" ? "Pokémon 1" : "Pokémon 2";
-  const dynamaxLevel = isDynamaxed ? readInteger(`#${prefix}-dynamax-level`, `${sideName} Dynamax level`, 0, 10) : undefined;
-  const alliesFainted = readInteger(`#${prefix}-allies-fainted`, `${sideName} allies fainted`, 0, 6);
-  const toxicCounter = readInteger(`#${prefix}-toxic-counter`, `${sideName} toxic counter`, 0, 15);
-  const options = {
-    level: levelForSide(preset, side),
-    ability: member.ability ? titleCase(member.ability) : undefined,
-    abilityOn: document.querySelector("#damage-" + side + "-ability-on").checked,
-    item: member.item ? titleCase(member.item) : undefined,
-    nature: titleCase(member.nature || "hardy"),
-    evs: evsToCalc(member.evs),
-    ivs: spreadToCalc(member.ivs),
-    moves: (member.moves || []).filter(Boolean).map(titleCase),
-    status: $(`#${prefix}-status`).value || undefined,
-    teraType: teraType || undefined,
-    boosts: getBoosts(side),
-    isDynamaxed: isDynamaxed ? (document.querySelector("#damage-" + side + "-gmax").checked ? "gmax" : true) : undefined,
-    dynamaxLevel,
-    alliesFainted: alliesFainted || undefined,
-    boostedStat: $(`#${prefix}-boosted-stat`).value || undefined,
-    gender: $(`#${prefix}-gender`).value || undefined,
-    toxicCounter: toxicCounter || undefined,
-    overrides: typeOverrides(gen, getPresetName(preset), side),
-  };
-  return createPokemonWithCurrentHP(gen, titleCase(getPresetName(preset)), options, side);
+function syncFieldButtons() {
+  document.querySelectorAll("[data-field-select]").forEach((button) => {
+    const select = $(`#${button.dataset.fieldSelect}`);
+    const active = select?.value === button.dataset.fieldValue;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  document.querySelectorAll("[data-field-toggle]").forEach((button) => {
+    const input = $(`#${button.dataset.fieldToggle}`);
+    const active = Boolean(input?.checked);
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  syncSideFieldButtons();
 }
 
-function customDefender(gen) {
-  const name = $("#damage-defender-name").value.trim();
-  if (!name) throw new Error("Choose a target Pokémon.");
-  const level = Number($("#damage-defender-level").value);
-  if (!Number.isInteger(level) || level < 1 || level > 100) throw new Error("Target level must be between 1 and 100.");
+function pokemonForSide(gen, side) {
+  const name = $(`#damage-${side}-name`).value.trim();
+  const sideName = side === "attacker" ? "Pok?mon 1" : "Pok?mon 2";
+  if (!name) throw new Error(`Choose ${sideName}.`);
   const species = gen.species.get(toID(name));
-  if (!species) throw new Error(`Pokémon not found in Generation ${gen.num}: ${name}`);
-  const evs = Object.fromEntries(STAT_KEYS.map((key) => [key, Number($(`[data-defender-ev="${key}"]`).value)]));
-  const ivs = Object.fromEntries(STAT_KEYS.map((key) => [key, Number($(`[data-defender-iv="${key}"]`).value)]));
+  if (!species) throw new Error(`Pok?mon not found in Generation ${gen.num}: ${name}`);
+  const level = readInteger(`#damage-${side}-level`, `${sideName} level`, 1, 100);
+  const evs = Object.fromEntries(STAT_KEYS.map((key) => [key, Number($(`[data-damage-ev-side="${side}"][data-damage-ev-stat="${key}"]`).value)]));
+  const ivs = Object.fromEntries(STAT_KEYS.map((key) => [key, Number($(`[data-damage-iv-side="${side}"][data-damage-iv-stat="${key}"]`).value)]));
   for (const key of STAT_KEYS) {
-    if (!Number.isInteger(evs[key]) || evs[key] < 0 || evs[key] > 252) throw new Error(`Target ${STAT_LABELS[key]} EVs must be between 0 and 252.`);
-    if (!Number.isInteger(ivs[key]) || ivs[key] < 0 || ivs[key] > 31) throw new Error(`Target ${STAT_LABELS[key]} IVs must be between 0 and 31.`);
+    if (!Number.isInteger(evs[key]) || evs[key] < 0 || evs[key] > 252) throw new Error(`${sideName} ${STAT_LABELS[key]} EVs must be between 0 and 252.`);
+    if (!Number.isInteger(ivs[key]) || ivs[key] < 0 || ivs[key] > 31) throw new Error(`${sideName} ${STAT_LABELS[key]} IVs must be between 0 and 31.`);
   }
-  if (Object.values(evs).reduce((sum, value) => sum + value, 0) > 510) throw new Error("Target EVs cannot exceed 510 total.");
-  const abilityText = $("#damage-defender-ability").value.trim();
-  const itemText = $("#damage-defender-item").value.trim();
-  if (abilityText && !gen.abilities.get(toID(abilityText))) throw new Error(`Ability not found in Generation ${gen.num}: ${abilityText}`);
-  if (itemText && !gen.items.get(toID(itemText))) throw new Error(`Item not found in Generation ${gen.num}: ${itemText}`);
-  const isDynamaxed = $("#damage-defender-dynamax").checked;
+  if (Object.values(evs).reduce((sum, value) => sum + value, 0) > 510) throw new Error(`${sideName} EVs cannot exceed 510 total.`);
+  const ability = $(`#damage-${side}-ability`).value;
+  const item = $(`#damage-${side}-item`).value.trim();
+  if (ability && !gen.abilities.get(toID(ability))) throw new Error(`Ability not found in Generation ${gen.num}: ${ability}`);
+  if (item && !gen.items.get(toID(item))) throw new Error(`Item not found in Generation ${gen.num}: ${item}`);
+  const isDynamaxed = $(`#damage-${side}-dynamax`).checked;
   const options = {
     level,
-    nature: $("#damage-defender-nature").value || "Hardy",
-    ability: abilityText || undefined,
-    item: itemText || undefined,
+    nature: $(`#damage-${side}-nature`).value || "Hardy",
+    ability: ability || undefined,
+    abilityOn: $(`#damage-${side}-ability-on`).checked,
+    item: item || undefined,
     evs,
     ivs,
-    status: $("#damage-defender-status").value || undefined,
-    teraType: $("#damage-defender-tera").value || undefined,
-    boosts: getBoosts("defender"),
-    isDynamaxed: isDynamaxed ? ($("#damage-defender-gmax").checked ? "gmax" : true) : undefined,
-    dynamaxLevel: isDynamaxed ? readInteger("#damage-defender-dynamax-level", "Target Pokémon Dynamax level", 0, 10) : undefined,
-    abilityOn: $("#damage-defender-ability-on").checked,
-    alliesFainted: readInteger("#damage-defender-allies-fainted", "Target Pokémon allies fainted", 0, 6) || undefined,
-    boostedStat: $("#damage-defender-boosted-stat").value || undefined,
-    gender: $("#damage-defender-gender").value || undefined,
-    toxicCounter: readInteger("#damage-defender-toxic-counter", "Target Pokémon toxic counter", 0, 15) || undefined,
-    overrides: typeOverrides(gen, species.name, "defender"),
+    status: $(`#damage-${side}-status`).value || undefined,
+    teraType: $(`#damage-${side}-tera-active`).checked ? ($(`#damage-${side}-tera`).value || undefined) : undefined,
+    boosts: getBoosts(side),
+    isDynamaxed: isDynamaxed ? ($(`#damage-${side}-gmax`).checked ? "gmax" : true) : undefined,
+    dynamaxLevel: isDynamaxed ? readInteger(`#damage-${side}-dynamax-level`, `${sideName} Dynamax level`, 0, 10) : undefined,
+    alliesFainted: readInteger(`#damage-${side}-allies-fainted`, `${sideName} allies fainted`, 0, 6) || undefined,
+    boostedStat: $(`#damage-${side}-boosted-stat`).value || undefined,
+    gender: $(`#damage-${side}-gender`).value || undefined,
+    toxicCounter: readInteger(`#damage-${side}-toxic-counter`, `${sideName} toxic counter`, 0, 15) || undefined,
+    moves: (getPreset(side === "attacker" ? state.attackerPreset : state.defenderPreset)?.member.moves || [...document.querySelectorAll(`[data-custom-move-side="${side}"]`)].map((input) => input.value)).filter(Boolean).map(titleCase),
   };
-  return createPokemonWithCurrentHP(gen, species.name, options, "defender");
+  const pokemon = createPokemonWithCurrentHP(gen, titleCase(species.name), options, side);
+  return pokemon;
 }
 
 function fieldForDamage(attackerSide = "attacker") {
-  const sideState = (side) => Object.fromEntries(SIDE_FIELD_CONTROLS.map(([key, , type]) => {
-    const control = document.querySelector('[data-field-side="' + side + '"][data-field-key="' + key + '"]');
+  const sideState = (side) => Object.fromEntries([...SIDE_FIELD_CONTROLS, ...EXTRA_SIDE_FIELD_CONTROLS].map(([key, , type]) => {
+    const control = document.querySelector('[data-field-control][data-field-side="' + side + '"][data-field-key="' + key + '"]');
     if (type === "number") return [key, Math.max(0, Math.min(3, Number(control.value) || 0))];
     if (type === "switch") return [key, control.value || undefined];
     return [key, control.checked];
@@ -458,23 +524,16 @@ function calculateDamage() {
   const target = $("#damage-result");
   const attackerSide = state.activeMoveSide;
   const defenderSide = attackerSide === "attacker" ? "defender" : "attacker";
-  const attackerKey = attackerSide === "attacker" ? state.attackerPreset : state.defenderPreset;
-  const defenderKey = defenderSide === "attacker" ? state.attackerPreset : state.defenderPreset;
-  const attackerPreset = getPreset(attackerKey);
-  const defenderPreset = defenderKey === "custom" ? null : getPreset(defenderKey);
   const moveName = state.attackerMove;
-  if (!attackerPreset || !moveName) {
+  if (!moveName) {
     target.innerHTML = '<h2>Damage result</h2><p class="muted">Choose a move from Pokémon 1 or Pokémon 2 to calculate damage.</p>';
     return;
   }
   try {
     const gen = Generations.get(currentGeneration());
     if (!gen.moves.get(toID(moveName))) throw new Error(`Move not found in Generation ${gen.num}: ${titleCase(moveName)}`);
-    const attacker = presetPokemon(gen, attackerPreset, attackerSide);
-    const defender = defenderPreset
-      ? presetPokemon(gen, defenderPreset, defenderSide)
-      : defenderSide === "defender" ? customDefender(gen) : null;
-    if (!defender) throw new Error("Pokémon 2 needs a saved set to attack Pokémon 1.");
+    const attacker = pokemonForSide(gen, attackerSide);
+    const defender = pokemonForSide(gen, defenderSide);
     const moveMode = $("#damage-move-mode").value;
     const hits = Number($("#damage-hits").value);
     if (!Number.isInteger(hits) || hits < 1 || hits > 10) throw new Error("Move hits must be between 1 and 10.");
@@ -498,8 +557,7 @@ function calculateDamage() {
     const minPercent = (min / maxHp * 100).toFixed(1).replace(/\.0$/, "");
     const maxPercent = (max / maxHp * 100).toFixed(1).replace(/\.0$/, "");
     const ko = result.kochance();
-    const description = result.fullDesc();
-    target.innerHTML = `<div class="damage-result-line"><span class="damage-result-cell damage-result-move"><span class="damage-result-label">Move</span><strong>${escapeHTML(titleCase(move.name))} · ${escapeHTML(titleCase(move.type))}</strong></span><span class="damage-result-cell"><span class="damage-result-label">Damage</span><strong class="damage-result-range">${min}–${max}</strong></span><span class="damage-result-cell"><span class="damage-result-label">Target HP</span><strong class="damage-result-percent">${minPercent}–${maxPercent}%</strong></span><span class="damage-result-cell"><span class="damage-result-label">Min roll</span><strong>${min}</strong></span><span class="damage-result-cell"><span class="damage-result-label">Max roll</span><strong>${max}</strong></span><span class="damage-result-cell damage-result-ko"><span class="damage-result-label">KO chance</span><strong class="damage-ko">${escapeHTML(ko.text || "Unavailable")}</strong></span></div><details class="damage-calculation-details"><summary>${escapeHTML(GENERATION_LABELS[gen.num - 1])} calculation details</summary><p>${escapeHTML(description)}</p></details>`;
+    target.innerHTML = `<div class="damage-result-line"><span class="damage-result-cell damage-result-move"><span class="damage-result-label">Move</span><strong>${escapeHTML(titleCase(move.name))} · ${escapeHTML(titleCase(move.type))}</strong></span><span class="damage-result-cell"><span class="damage-result-label">Damage</span><strong class="damage-result-range">${min}–${max}</strong></span><span class="damage-result-cell"><span class="damage-result-label">Target HP</span><strong class="damage-result-percent">${minPercent}–${maxPercent}%</strong></span><span class="damage-result-cell damage-result-ko"><span class="damage-result-label">KO chance</span><strong class="damage-ko">${escapeHTML(ko.text || "Unavailable")}</strong></span></div>`;
   } catch (error) {
     target.innerHTML = `<h2>Damage result</h2><p class="error-text">${escapeHTML(error.message)}</p>`;
   }
@@ -533,8 +591,13 @@ export function initializeDamageCalculator() {
   renderPresets("attacker");
   renderPresets("defender");
   populateGenerationData();
+  // Preset rendering can align the generation to the selected team. Rebuild
+  // previews after generation controls and custom-Pokémon options are ready.
+  syncPresetPanel("attacker");
+  syncPresetPanel("defender");
   const container = $("#damage-view");
   container.addEventListener("change", (event) => {
+    syncFieldButtons();
     const { id } = event.target;
     if (id === "damage-attacker-preset") {
       state.attackerPreset = event.target.value;
@@ -548,9 +611,49 @@ export function initializeDamageCalculator() {
       syncPresetPanel("attacker");
       syncPresetPanel("defender");
     }
-    queueCalculation();
+    if (event.target.id === "damage-attacker-preset" || event.target.id === "damage-defender-preset") refreshFieldDamage();
+    else if (isFieldInput(event.target)) refreshFieldDamage();
+    else queueCalculation();
   });
   container.addEventListener("click", (event) => {
+    const dynamaxButton = event.target.closest("[data-dynamax-toggle]");
+    if (dynamaxButton) {
+      const side = dynamaxButton.dataset.dynamaxToggle;
+      $(`#damage-${side}-dynamax`).checked = !$(`#damage-${side}-dynamax`).checked;
+      updatePokemonReadout(side);
+      refreshFieldDamage();
+      return;
+    }
+    const generationButton = event.target.closest("[data-damage-generation]");
+    if (generationButton) {
+      const generation = $("#damage-generation");
+      if (generation) generation.value = generationButton.dataset.damageGeneration;
+      state.generationManuallyChanged = true;
+      populateGenerationData();
+      syncPresetPanel("attacker");
+      syncPresetPanel("defender");
+      queueCalculation();
+      return;
+    }
+    const fieldButton = event.target.closest("[data-field-select], [data-field-toggle], [data-field-button]");
+    if (fieldButton) {
+      if (fieldButton.hasAttribute("data-field-select")) {
+        const select = $(`#${fieldButton.dataset.fieldSelect}`);
+        if (select) select.value = fieldButton.dataset.fieldValue;
+      } else if (fieldButton.hasAttribute("data-field-toggle")) {
+        const input = $(`#${fieldButton.dataset.fieldToggle}`);
+        if (input) input.checked = !input.checked;
+      } else {
+        const control = document.querySelector(`[data-field-control][data-field-side="${fieldButton.dataset.fieldSide}"][data-field-key="${fieldButton.dataset.fieldKey}"]`);
+        const type = SIDE_FIELD_CONTROLS.find(([key]) => key === fieldButton.dataset.fieldKey)?.[2];
+        if (type === "number") control.value = fieldButton.dataset.fieldValue;
+        else if (type === "switch") control.value = control.value === fieldButton.dataset.fieldValue ? "" : fieldButton.dataset.fieldValue;
+        else control.checked = !control.checked;
+      }
+      syncFieldButtons();
+      refreshFieldDamage();
+      return;
+    }
     const button = event.target.closest("[data-damage-move]");
     if (!button) return;
     state.activeMoveSide = button.dataset.damageMoveSide;
@@ -560,9 +663,22 @@ export function initializeDamageCalculator() {
     calculateDamage();
   });
   container.addEventListener("input", (event) => {
-    if (event.target.id === "damage-attacker-level-override") syncPresetPanel("attacker");
-    if (event.target.id === "damage-defender-level-override") syncPresetPanel("defender");
-    queueCalculation();
+    if (event.target.matches("[id$='-name']") && event.target.closest(".damage-pokemon-editor")) {
+      const side = event.target.id.includes("attacker") ? "attacker" : "defender";
+      updatePokemonReadout(side, true);
+    }
+    if (isFieldInput(event.target)) refreshFieldDamage();
+    else queueCalculation();
   });
   queueCalculation();
+}
+
+function refreshFieldDamage() {
+  syncPresetPanel("attacker");
+  syncPresetPanel("defender");
+  calculateDamage();
+}
+
+function isFieldInput(element) {
+  return Boolean(element.closest(".damage-side, .damage-pokemon-editor, .damage-move-controls")) || element.matches("[data-field-control], #damage-game-type, #damage-weather, #damage-terrain, #damage-gravity, #damage-magic-room, #damage-wonder-room, #damage-fairy-aura, #damage-dark-aura, #damage-aura-break, #damage-beads-of-ruin, #damage-sword-of-ruin, #damage-tablets-of-ruin, #damage-vessel-of-ruin, #damage-times-used, #damage-metronome-count, #damage-stellar-first-use");
 }

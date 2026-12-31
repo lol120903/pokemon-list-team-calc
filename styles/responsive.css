@@ -46,25 +46,20 @@
   #damage-view .page-heading > div { flex: 1 1 100%; }
   #damage-view .generation-select { display: grid; width: 100%; max-width: 100%; grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr); align-items: center; }
   #damage-view .generation-select select { width: 100%; min-width: 0; }
-  .damage-workspace { display: grid; grid-template-rows: auto auto auto; gap: 8px; margin-top: 8px; }
+  .damage-workspace { display: grid; grid-template-rows: auto auto auto auto; gap: 8px; margin-top: 8px; }
   .damage-sides { grid-template-columns: 1fr; }
   .damage-sides > .damage-side, .damage-sides > .damage-conditions, .damage-sides > .damage-side:nth-child(2) { order: initial; }
   .damage-move-summary-row { grid-template-columns: 1fr; }
   .damage-sides > .damage-side, .damage-sides > .damage-conditions { overflow: visible; }
   .damage-lower { grid-template-columns: 1fr; }
   .damage-output { min-height: 190px; }
-  .damage-result-line { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 7px; }
-  .damage-result-cell:nth-child(4) { padding-left: 2px; border-left: 0; }
+  .damage-result-line { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 7px; }
+  .damage-result-cell:nth-child(3) { padding-left: 2px; border-left: 0; }
   .team-editor-heading { align-items: flex-start; flex-wrap: wrap; }
-  .team-editor-actions { width: 100%; justify-content: space-between; }
-  .team-calculator-workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; grid-template-areas: "frame" "sidebar"; }
-  .team-calculator-sidebar { position: static; max-height: none; }
 }
 
 @media (max-width: 420px) {
   .damage-result-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .damage-result-cell:nth-child(3), .damage-result-cell:nth-child(5) { padding-left: 2px; border-left: 0; }
-  .damage-result-cell:nth-child(4) { padding-left: 9px; border-left: 1px solid var(--border); }
   .damage-move-summary .damage-move-meta { display: none; }
   .damage-move-summary .damage-move-preview { flex-basis: 66px; }
 }
