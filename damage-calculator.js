@@ -13,6 +13,8 @@ const STATUS_OPTIONS = [["", "Healthy"], ["psn", "Poisoned"], ["par", "Paralyzed
 const TERRAIN_OPTIONS = ["", "Electric", "Grassy", "Psychic", "Misty"];
 const WEATHER_OPTIONS = ["", "Sun", "Rain", "Sand", "Hail", "Snow", "Harsh Sunshine", "Heavy Rain", "Strong Winds"];
 const TYPE_OPTIONS = ["", "Normal", "Fire", "Water", "Electric", "Grass", "Ice", "Fighting", "Poison", "Ground", "Flying", "Psychic", "Bug", "Rock", "Ghost", "Dragon", "Dark", "Steel", "Fairy", "Stellar"];
+let speciesRecords;
+let speciesRecordsById;
 const SIDE_FIELD_CONTROLS = [
   ["isSR", "Stealth Rock", "check"], ["spikes", "Spikes", "number"],
   ["isReflect", "Reflect", "check"], ["isLightScreen", "Light Screen", "check"],
@@ -38,7 +40,6 @@ const state = {
   defenderPreset: "",
   activeMoveSide: "attacker",
   attackerMove: "",
-  generationManuallyChanged: false,
   renderTimer: 0,
   initialized: false,
   editorPresets: { attacker: null, defender: null },
@@ -89,7 +90,36 @@ function presetLabel(preset) {
 }
 
 function currentGeneration() {
-  return Math.min(9, Math.max(1, Number($("#damage-generation")?.value) || VERSION_GENERATIONS[state.context.version] || 9));
+  return 9;
+}
+
+function getSpeciesRecords() {
+  if (!speciesRecords) {
+    const records = new Map();
+    for (let generation = 1; generation <= 9; generation += 1) {
+      for (const species of Generations.get(generation).species) {
+        records.set(species.id, { id: species.id, name: species.name, generation });
+      }
+    }
+    speciesRecordsById = records;
+    speciesRecords = [...records.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return speciesRecords;
+}
+
+function getSpeciesRecord(name) {
+  const speciesId = toID(name);
+  getSpeciesRecords();
+  return speciesRecordsById.get(speciesId) || null;
+}
+
+function getSpeciesData(name) {
+  const record = getSpeciesRecord(name);
+  if (!record) return null;
+  return {
+    record,
+    species: Generations.get(record.generation).species.get(record.id),
+  };
 }
 
 function spreadToCalc(spread = {}) {
@@ -182,12 +212,10 @@ function hydrateSideEditor(side, preset) {
   const gen = Generations.get(currentGeneration());
   const member = preset?.member;
   const name = titleCase(preset ? getPresetName(preset) : side === "attacker" ? "Pikachu" : "Charizard");
-  const species = gen.species.get(toID(name));
-  const abilities = Object.values(species?.abilities || {}).filter(Boolean);
-  const selectedAbility = member?.ability || abilities[0] || "";
   const level = preset ? currentLevel(preset) : 50;
   const nature = titleCase(member?.nature || "Hardy");
-  editor.innerHTML = `<div class="damage-species-row"><label class="damage-field"><span>Pok?mon</span><input id="damage-${side}-name" class="text-input" list="damage-${side}-species-options" value="${escapeHTML(name)}" autocomplete="off"></label><datalist id="damage-${side}-species-options"></datalist><div class="damage-type-readout"><span>Type</span><strong id="damage-${side}-types">?</strong></div></div>
+  const presetMoves = preset?.member.moves || [];
+  editor.innerHTML = `<div class="damage-species-row"><label class="damage-field"><span>Pokémon</span><select id="damage-${side}-name" class="text-input" aria-label="Choose ${side === "attacker" ? "Pokémon 1" : "Pokémon 2"}"><option value="${escapeHTML(name)}">${escapeHTML(name)}</option></select></label><div class="damage-type-readout"><span>Type</span><strong id="damage-${side}-types">?</strong></div></div>
     <div class="damage-editor-fields">
       <label class="damage-field"><span>Level</span><input id="damage-${side}-level" class="text-input" type="number" min="1" max="100" value="${level}"></label>
       <label class="damage-field"><span>Tera type</span><select id="damage-${side}-tera">${selectMarkup(TYPE_OPTIONS.map((value) => [value, value || "None"]))}</select></label>
@@ -204,9 +232,29 @@ function hydrateSideEditor(side, preset) {
     </div>
     <div id="damage-${side}-stat-table" class="damage-set-stat-table">${statTableMarkup(side, preset)}</div>
     <p id="damage-${side}-current-hp" class="damage-current-hp" aria-live="polite"></p>
-    <div class="damage-custom-moves" ${preset ? "hidden" : ""}><span>Custom moves</span>${Array.from({ length: 4 }, (_, index) => `<input class="text-input" list="damage-${side}-move-options" data-custom-move-side="${side}" data-custom-move-index="${index}" aria-label="Custom move ${index + 1}">`).join("")}<datalist id="damage-${side}-move-options"></datalist></div>`;
+    <div class="damage-side-moves" aria-label="${side === "attacker" ? "Pokémon 1" : "Pokémon 2"} moves">
+      ${Array.from({ length: 4 }, (_, index) => `
+        <div class="damage-side-move-row">
+          <label class="damage-side-move-name">
+            <span>Move ${index + 1}</span>
+            <input class="text-input" list="damage-${side}-move-options" data-side-move="${side}" data-side-move-index="${index}" value="${escapeHTML(presetMoves[index] ? titleCase(presetMoves[index]) : "")}" placeholder="Choose a move..." aria-label="${side === "attacker" ? "Pokémon 1" : "Pokémon 2"} move ${index + 1}">
+          </label>
+          <span class="damage-side-move-meta" data-side-move-meta="${side}" data-side-move-index="${index}">Type · Power · Category</span>
+          <label class="damage-side-move-check"><input type="checkbox" data-side-move-critical="${side}" data-side-move-index="${index}">Crit</label>
+          <label class="damage-side-move-mode"><span>Mode</span><select data-side-move-mode="${side}" data-side-move-index="${index}"><option value="normal">Normal</option><option value="z">Z-Move</option><option value="max">Max Move</option></select></label>
+          <label class="damage-side-move-hits"><span>Hits</span><input class="text-input" type="number" min="1" max="10" value="1" data-side-move-hits="${side}" data-side-move-index="${index}"></label>
+        </div>`).join("")}
+      <datalist id="damage-${side}-move-options"></datalist>
+    </div>`;
+  populateSideOptions(side, gen);
   state.editorPresets[side] = preset ? presetKey(preset.team, preset.index) : "custom";
   updatePokemonReadout(side, true);
+  const ability = $(`#damage-${side}-ability`);
+  const savedAbility = [...ability.options].find((option) => toID(option.value) === toID(member?.ability));
+  if (savedAbility) {
+    ability.value = savedAbility.value;
+    updatePokemonReadout(side);
+  }
 }
 
 function natureOptions(selected = "Hardy") {
@@ -215,15 +263,16 @@ function natureOptions(selected = "Hardy") {
 }
 
 function updatePokemonReadout(side, speciesChanged = false) {
+  const gen = Generations.get(currentGeneration());
   const nameInput = $(`#damage-${side}-name`);
   const name = nameInput?.value.trim() || "";
-  const gen = Generations.get(currentGeneration());
-  const species = gen.species.get(toID(name));
+  const speciesData = getSpeciesData(name);
+  const species = speciesData?.species;
   const editor = $(`#damage-${side}-editor`);
   if (!editor || !species) {
     if (editor) {
       $(`#damage-${side}-types`).textContent = "Unknown";
-      $(`#damage-${side}-current-hp`).textContent = "Enter a Pok?mon available in this generation.";
+      $(`#damage-${side}-current-hp`).textContent = "Choose a Pokémon from the list.";
     }
     return;
   }
@@ -270,13 +319,50 @@ function updatePokemonReadout(side, speciesChanged = false) {
   button?.setAttribute("aria-pressed", String(dynamax));
 }
 
-function syncGenerationButtons() {
-  const selected = String(currentGeneration());
-  document.querySelectorAll("[data-damage-generation]").forEach((button) => {
-    const active = button.dataset.damageGeneration === selected;
-    button.classList.toggle("selected", active);
-    button.setAttribute("aria-pressed", String(active));
+function getSideMoveRow(side, moveName) {
+  const normalized = toID(moveName);
+  return [...document.querySelectorAll(`[data-side-move="${side}"]`)]
+    .find((input) => input.value && toID(input.value) === normalized)
+    ?.closest(".damage-side-move-row") || null;
+}
+
+function syncSideMoveRows(side) {
+  const gen = Generations.get(currentGeneration());
+  document.querySelectorAll(`[data-side-move="${side}"]`).forEach((input) => {
+    const index = input.dataset.sideMoveIndex;
+    const detail = gen.moves.get(toID(input.value));
+    const meta = document.querySelector(`[data-side-move-meta="${side}"][data-side-move-index="${index}"]`);
+    if (!meta) return;
+    if (!detail) {
+      meta.textContent = "Type · Power · Category";
+      return;
+    }
+    const power = detail.category === "Status" ? "No power" : `${detail.basePower || "Variable"} power`;
+    meta.textContent = `${detail.type || "Unknown"} · ${power} · ${detail.category || "Unknown"}`;
   });
+}
+
+function populateSideOptions(side, gen) {
+  const speciesSelect = $(`#damage-${side}-name`);
+  const moveList = $(`#damage-${side}-move-options`);
+  const itemList = $(`#damage-${side}-item-options`);
+  const species = getSpeciesRecords();
+  const selectedSpecies = speciesSelect?.value;
+  if (speciesSelect) {
+    speciesSelect.innerHTML = species.map(({ name }) => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join("");
+    const matchingSpecies = species.find((entry) => toID(entry.name) === toID(selectedSpecies));
+    speciesSelect.value = matchingSpecies?.name || "";
+  }
+  const moves = [...gen.moves].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
+  const items = [...gen.items].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
+  if (moveList) moveList.innerHTML = moves.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
+  if (itemList) itemList.innerHTML = items.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
+  const nature = $(`#damage-${side}-nature`);
+  if (nature) {
+    const previous = nature.value || "Hardy";
+    nature.innerHTML = natureOptions(previous);
+    if (![...nature.options].some((option) => option.value === previous)) nature.value = "Hardy";
+  }
 }
 
 function movePreview(side, moveName, gen) {
@@ -284,11 +370,13 @@ function movePreview(side, moveName, gen) {
     const targetSide = side === "attacker" ? "defender" : "attacker";
     const attacker = pokemonForSide(gen, side);
     const defender = pokemonForSide(gen, targetSide);
-    const moveMode = $("#damage-move-mode").value;
+    const moveRow = getSideMoveRow(side, moveName);
+    const moveMode = moveRow?.querySelector(`[data-side-move-mode="${side}"]`)?.value || "normal";
+    const hits = Number(moveRow?.querySelector(`[data-side-move-hits="${side}"]`)?.value || 1);
     const move = new Move(gen, titleCase(moveName), {
-      isCrit: $("#damage-critical").checked,
+      isCrit: Boolean(moveRow?.querySelector(`[data-side-move-critical="${side}"]`)?.checked),
       isStellarFirstUse: $("#damage-stellar-first-use").checked,
-      hits: readInteger("#damage-hits", "Move hits", 1, 10),
+      hits,
       timesUsed: readInteger("#damage-times-used", "Move times used", 0, 100) || undefined,
       timesUsedWithMetronome: readInteger("#damage-metronome-count", "Metronome count", 0, 10) || undefined,
       useZ: moveMode === "z",
@@ -312,27 +400,15 @@ function syncPresetPanel(side, resetMove = false) {
   const editor = $(`#damage-${side}-editor`);
   const presetKeyValue = preset ? presetKey(preset.team, preset.index) : "custom";
   if (editor && (!state.editorPresets[side] || resetMove || state.editorPresets[side] !== presetKeyValue)) {
-    if (preset || !editor.querySelector(`#damage-${side}-name`)) hydrateSideEditor(side, preset);
-    else {
-      state.editorPresets[side] = "custom";
-      const customMoves = editor.querySelector(".damage-custom-moves");
-      if (customMoves) customMoves.hidden = false;
-      updatePokemonReadout(side);
-    }
-  }
-  if (side === "attacker" && !state.generationManuallyChanged) {
-    const generationSelect = $("#damage-generation");
-    if (generationSelect && preset?.team.version && generationSelect.value !== preset.team.version) {
-      generationSelect.value = preset.team.version;
-      populateGenerationData();
-    }
+    hydrateSideEditor(side, preset);
   }
   updatePokemonReadout(side);
+  syncSideMoveRows(side);
   const moveChoices = $(`#damage-${side}-move-choices`);
   const moveHeading = $(`#damage-${side}-moves-title`);
-  const editorMoves = [...(editor?.querySelectorAll(`[data-custom-move-side="${side}"]`) || [])].map((input) => input.value.trim()).filter(Boolean);
-  const moves = (preset?.member.moves || editorMoves).filter(Boolean);
-  const name = $(`#damage-${side}-name`)?.value || (side === "attacker" ? "Pok?mon 1" : "Pok?mon 2");
+  const editorMoves = [...(editor?.querySelectorAll(`[data-side-move="${side}"]`) || [])].map((input) => input.value.trim()).filter(Boolean);
+  const moves = editorMoves.length ? editorMoves : (preset?.member.moves || []).filter(Boolean);
+  const name = $(`#damage-${side}-name`)?.value || (side === "attacker" ? "Pokémon 1" : "Pokémon 2");
   if (moveHeading) moveHeading.textContent = `${titleCase(name)}'s Moves (select one to show damage)`;
   const selected = !resetMove && side === state.activeMoveSide && moves.includes(state.attackerMove) ? state.attackerMove : "";
   if (side === state.activeMoveSide && !selected) state.attackerMove = "";
@@ -345,27 +421,13 @@ function syncPresetPanel(side, resetMove = false) {
       const preview = movePreview(side, move, gen);
       return `<button class="damage-move-choice ${selected === move ? "selected" : ""}" type="button" title="${escapeHTML(moveInfo)}" data-damage-move="${escapeHTML(move)}" data-damage-move-side="${side}" aria-pressed="${selected === move}">${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type.toLowerCase()] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}<strong>${escapeHTML(titleCase(move))}</strong><span class="damage-move-meta">${escapeHTML(moveInfo)}</span><span class="damage-move-preview">${escapeHTML(preview)}</span></button>`;
     }).join("")
-    : '<p class="muted damage-no-moves">Choose moves in this Pok?mon panel or select a saved set.</p>';
+    : '<p class="muted damage-no-moves">Choose moves in this Pokémon panel or select a saved set.</p>';
 }
 
 function populateGenerationData() {
   const gen = Generations.get(currentGeneration());
-  const species = [...gen.species].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
-  const moves = [...gen.moves].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
-  const items = [...gen.items].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
   for (const side of ["attacker", "defender"]) {
-    const speciesList = $(`#damage-${side}-species-options`);
-    const moveList = $(`#damage-${side}-move-options`);
-    const itemList = $(`#damage-${side}-item-options`);
-    if (speciesList) speciesList.innerHTML = species.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
-    if (moveList) moveList.innerHTML = moves.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
-    if (itemList) itemList.innerHTML = items.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
-    const nature = $(`#damage-${side}-nature`);
-    if (nature) {
-      const previous = nature.value || "Hardy";
-      nature.innerHTML = natureOptions(previous);
-      if (![...nature.options].some((option) => option.value === previous)) nature.value = "Hardy";
-    }
+    populateSideOptions(side, gen);
     const tera = $(`#damage-${side}-tera`);
     const teraActive = $(`#damage-${side}-tera-active`);
     const dynamax = $(`#damage-${side}-dynamax`);
@@ -380,26 +442,15 @@ function populateGenerationData() {
     if (boostedStat) boostedStat.innerHTML = selectMarkup([["", "No ability boost"], ["auto", "Auto"], ...STAGE_STATS.map((key) => [key, STAT_LABELS[key]])]);
     updatePokemonReadout(side, true);
   }
-  const mode = $("#damage-move-mode");
-  const zMove = $("#damage-move-mode option[value='z']");
-  const maxMove = $("#damage-move-mode option[value='max']");
-  if (zMove) zMove.disabled = gen.num < 7;
-  if (maxMove) maxMove.disabled = gen.num < 8;
-  if (mode?.value === "z" && gen.num < 7 || mode?.value === "max" && gen.num < 8) mode.value = "normal";
-  syncGenerationButtons();
 }
 
 function configureStaticControls() {
-  const generation = $("#damage-generation");
-  generation.innerHTML = Array.from({ length: 9 }, (_, index) => [index + 1, `Generation ${index + 1} ? ${GENERATION_LABELS[index]}`])
-    .map(([value, label]) => `<option value="${value}">${escapeHTML(label)}</option>`).join("");
-  generation.value = VERSION_GENERATIONS[state.context.version] || 9;
   $("#damage-weather").innerHTML = selectMarkup(WEATHER_OPTIONS.map((value) => [value, value || "No weather"]));
   $("#damage-terrain").innerHTML = selectMarkup(TERRAIN_OPTIONS.map((value) => [value, value || "No terrain"]));
   renderSideFieldButtons();
   const extraFieldOptions = $("#damage-extra-side-field-options");
   if (extraFieldOptions) extraFieldOptions.innerHTML = ["attacker", "defender"].map((side) => {
-    const label = side === "attacker" ? "Pok?mon 1" : "Pok?mon 2";
+    const label = side === "attacker" ? "Pokémon 1" : "Pokémon 2";
     const controls = EXTRA_SIDE_FIELD_CONTROLS.map(([key, name]) => `<label class="damage-check"><input type="checkbox" data-field-control data-field-side="${side}" data-field-key="${key}">${escapeHTML(name)}</label>`).join("");
     return `<fieldset class="damage-side-field-group"><legend>${label}</legend><div>${controls}</div></fieldset>`;
   }).join("");
@@ -454,10 +505,12 @@ function syncFieldButtons() {
 
 function pokemonForSide(gen, side) {
   const name = $(`#damage-${side}-name`).value.trim();
-  const sideName = side === "attacker" ? "Pok?mon 1" : "Pok?mon 2";
+  const sideName = side === "attacker" ? "Pokémon 1" : "Pokémon 2";
   if (!name) throw new Error(`Choose ${sideName}.`);
-  const species = gen.species.get(toID(name));
-  if (!species) throw new Error(`Pok?mon not found in Generation ${gen.num}: ${name}`);
+  const speciesData = getSpeciesData(name);
+  if (!speciesData) throw new Error(`Pokémon not found: ${name}`);
+  const { record, species } = speciesData;
+  const speciesGeneration = Generations.get(record.generation);
   const level = readInteger(`#damage-${side}-level`, `${sideName} level`, 1, 100);
   const evs = Object.fromEntries(STAT_KEYS.map((key) => [key, Number($(`[data-damage-ev-side="${side}"][data-damage-ev-stat="${key}"]`).value)]));
   const ivs = Object.fromEntries(STAT_KEYS.map((key) => [key, Number($(`[data-damage-iv-side="${side}"][data-damage-iv-stat="${key}"]`).value)]));
@@ -488,9 +541,9 @@ function pokemonForSide(gen, side) {
     boostedStat: $(`#damage-${side}-boosted-stat`).value || undefined,
     gender: $(`#damage-${side}-gender`).value || undefined,
     toxicCounter: readInteger(`#damage-${side}-toxic-counter`, `${sideName} toxic counter`, 0, 15) || undefined,
-    moves: (getPreset(side === "attacker" ? state.attackerPreset : state.defenderPreset)?.member.moves || [...document.querySelectorAll(`[data-custom-move-side="${side}"]`)].map((input) => input.value)).filter(Boolean).map(titleCase),
+    moves: [...document.querySelectorAll(`[data-side-move="${side}"]`)].map((input) => input.value.trim()).filter(Boolean).map(titleCase),
   };
-  const pokemon = createPokemonWithCurrentHP(gen, titleCase(species.name), options, side);
+  const pokemon = createPokemonWithCurrentHP(speciesGeneration, titleCase(species.name), options, side);
   return pokemon;
 }
 
@@ -534,19 +587,20 @@ function calculateDamage() {
     if (!gen.moves.get(toID(moveName))) throw new Error(`Move not found in Generation ${gen.num}: ${titleCase(moveName)}`);
     const attacker = pokemonForSide(gen, attackerSide);
     const defender = pokemonForSide(gen, defenderSide);
-    const moveMode = $("#damage-move-mode").value;
-    const hits = Number($("#damage-hits").value);
-    if (!Number.isInteger(hits) || hits < 1 || hits > 10) throw new Error("Move hits must be between 1 and 10.");
+    const moveRow = getSideMoveRow(attackerSide, moveName);
+    const resolvedMoveMode = moveRow?.querySelector(`[data-side-move-mode="${attackerSide}"]`)?.value || "normal";
+    const resolvedHits = Number(moveRow?.querySelector(`[data-side-move-hits="${attackerSide}"]`)?.value || 1);
+    if (!Number.isInteger(resolvedHits) || resolvedHits < 1 || resolvedHits > 10) throw new Error("Move hits must be between 1 and 10.");
     const timesUsed = readInteger("#damage-times-used", "Move times used", 0, 100);
     const metronomeCount = readInteger("#damage-metronome-count", "Metronome count", 0, 10);
     const move = new Move(gen, titleCase(moveName), {
-      isCrit: $("#damage-critical").checked,
+      isCrit: Boolean(moveRow?.querySelector(`[data-side-move-critical="${attackerSide}"]`)?.checked),
       isStellarFirstUse: $("#damage-stellar-first-use").checked,
-      hits,
+      hits: resolvedHits,
       timesUsed: timesUsed || undefined,
       timesUsedWithMetronome: metronomeCount || undefined,
-      useZ: moveMode === "z",
-      useMax: moveMode === "max",
+      useZ: resolvedMoveMode === "z",
+      useMax: resolvedMoveMode === "max",
       ability: attacker.ability,
       item: attacker.item,
       species: attacker.name,
@@ -571,14 +625,6 @@ function queueCalculation() {
 export function updateDamageCalculatorContext(context) {
   state.context = context;
   if (!state.initialized) return;
-  const generation = $("#damage-generation");
-  if (generation && !state.generationManuallyChanged) {
-    const next = String(VERSION_GENERATIONS[context.version] || 9);
-    if (generation.value !== next) {
-      generation.value = next;
-      populateGenerationData();
-    }
-  }
   renderPresets("attacker");
   renderPresets("defender");
   queueCalculation();
@@ -605,13 +651,15 @@ export function initializeDamageCalculator() {
     } else if (id === "damage-defender-preset") {
       state.defenderPreset = event.target.value;
       syncPresetPanel("defender", true);
-    } else if (id === "damage-generation") {
-      state.generationManuallyChanged = true;
-      populateGenerationData();
-      syncPresetPanel("attacker");
-      syncPresetPanel("defender");
     }
-    if (event.target.id === "damage-attacker-preset" || event.target.id === "damage-defender-preset") refreshFieldDamage();
+    if (event.target.matches("[data-side-move]")) {
+      const side = event.target.dataset.sideMove;
+      syncSideMoveRows(side);
+      syncPresetPanel(side);
+      queueCalculation();
+    } else if (event.target.matches("[data-side-move-critical], [data-side-move-mode], [data-side-move-hits]")) {
+      queueCalculation();
+    } else if (event.target.id === "damage-attacker-preset" || event.target.id === "damage-defender-preset") refreshFieldDamage();
     else if (isFieldInput(event.target)) refreshFieldDamage();
     else queueCalculation();
   });
@@ -622,17 +670,6 @@ export function initializeDamageCalculator() {
       $(`#damage-${side}-dynamax`).checked = !$(`#damage-${side}-dynamax`).checked;
       updatePokemonReadout(side);
       refreshFieldDamage();
-      return;
-    }
-    const generationButton = event.target.closest("[data-damage-generation]");
-    if (generationButton) {
-      const generation = $("#damage-generation");
-      if (generation) generation.value = generationButton.dataset.damageGeneration;
-      state.generationManuallyChanged = true;
-      populateGenerationData();
-      syncPresetPanel("attacker");
-      syncPresetPanel("defender");
-      queueCalculation();
       return;
     }
     const fieldButton = event.target.closest("[data-field-select], [data-field-toggle], [data-field-button]");
@@ -667,7 +704,12 @@ export function initializeDamageCalculator() {
       const side = event.target.id.includes("attacker") ? "attacker" : "defender";
       updatePokemonReadout(side, true);
     }
-    if (isFieldInput(event.target)) refreshFieldDamage();
+    if (event.target.matches("[data-side-move]")) {
+      const side = event.target.dataset.sideMove;
+      syncSideMoveRows(side);
+      syncPresetPanel(side);
+      queueCalculation();
+    } else if (isFieldInput(event.target)) refreshFieldDamage();
     else queueCalculation();
   });
   queueCalculation();
@@ -680,5 +722,5 @@ function refreshFieldDamage() {
 }
 
 function isFieldInput(element) {
-  return Boolean(element.closest(".damage-side, .damage-pokemon-editor, .damage-move-controls")) || element.matches("[data-field-control], #damage-game-type, #damage-weather, #damage-terrain, #damage-gravity, #damage-magic-room, #damage-wonder-room, #damage-fairy-aura, #damage-dark-aura, #damage-aura-break, #damage-beads-of-ruin, #damage-sword-of-ruin, #damage-tablets-of-ruin, #damage-vessel-of-ruin, #damage-times-used, #damage-metronome-count, #damage-stellar-first-use");
+  return Boolean(element.closest(".damage-side, .damage-pokemon-editor")) || element.matches("[data-field-control], #damage-game-type, #damage-weather, #damage-terrain, #damage-gravity, #damage-magic-room, #damage-wonder-room, #damage-fairy-aura, #damage-dark-aura, #damage-aura-break, #damage-beads-of-ruin, #damage-sword-of-ruin, #damage-tablets-of-ruin, #damage-vessel-of-ruin, #damage-times-used, #damage-metronome-count, #damage-stellar-first-use");
 }

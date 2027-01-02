@@ -241,26 +241,11 @@
       <section id="damage-view" class="view" aria-labelledby="damage-title">
         <div class="page-heading">
           <div>
-            <p class="eyebrow">Use your saved battle sets</p>
+            <p class="eyebrow">Scarlet / Violet damage rules</p>
             <h1 id="damage-title">Damage calculator</h1>
           </div>
-          <div class="damage-generation-control" aria-label="Battle generation">
-            <span>Generation</span>
-            <div class="damage-generation-options" role="group" aria-label="Choose generation">
-              <button class="damage-generation-button" type="button" data-damage-generation="1" aria-pressed="false" title="Generation 1 · Red / Blue">RBY</button>
-              <button class="damage-generation-button" type="button" data-damage-generation="2" aria-pressed="false" title="Generation 2 · Gold / Silver">GSC</button>
-              <button class="damage-generation-button" type="button" data-damage-generation="3" aria-pressed="false" title="Generation 3 · Ruby / Sapphire">ADV</button>
-              <button class="damage-generation-button" type="button" data-damage-generation="4" aria-pressed="false" title="Generation 4 · Diamond / Pearl">DPP</button>
-              <button class="damage-generation-button" type="button" data-damage-generation="5" aria-pressed="false" title="Generation 5 · Black / White">B/W</button>
-              <button class="damage-generation-button" type="button" data-damage-generation="6" aria-pressed="false" title="Generation 6 · X / Y">X/Y</button>
-              <button class="damage-generation-button" type="button" data-damage-generation="7" aria-pressed="false" title="Generation 7 · Sun / Moon">S/M</button>
-              <button class="damage-generation-button" type="button" data-damage-generation="8" aria-pressed="false" title="Generation 8 · Sword / Shield">S/S</button>
-              <button class="damage-generation-button" type="button" data-damage-generation="9" aria-pressed="false" title="Generation 9 · Scarlet / Violet">S/V</button>
-            </div>
-            <select id="damage-generation" class="sr-only" aria-label="Damage calculation generation"></select>
-          </div>
         </div>
-        <p class="muted damage-intro">Choose a saved set or build a custom Pokémon on either side; set stats, stages, moves, and battle modifiers here.</p>
+        <p class="muted damage-intro">Choose any supported Pokémon or a saved set; customize stats, moves, and battle modifiers. Calculations use Scarlet / Violet rules.</p>
         <div class="damage-workspace">
         <div class="damage-move-summary-row">
           <section class="damage-move-summary" aria-labelledby="damage-attacker-moves-title">
@@ -271,12 +256,6 @@
             <h2 id="damage-defender-moves-title">Pokémon 2's Moves <span>(select one to show detailed results)</span></h2>
             <div id="damage-defender-move-choices" class="damage-move-choices" role="group" aria-label="Choose a move for Pokémon 2"></div>
           </section>
-        </div>
-        <div class="damage-move-controls" aria-label="Selected move options">
-          <span>Selected move</span>
-          <label class="damage-check"><input id="damage-critical" type="checkbox">Critical hit</label>
-          <label class="damage-field"><span>Move mode</span><select id="damage-move-mode"><option value="normal">Normal</option><option value="z">Z-Move</option><option value="max">Max Move</option></select></label>
-          <label class="damage-field"><span>Hits</span><input id="damage-hits" class="text-input" type="number" min="1" max="10" value="1"></label>
         </div>
         <div class="damage-output">
           <section id="damage-result" class="panel damage-result" aria-live="polite" aria-atomic="true">
@@ -293,7 +272,6 @@
             <div id="damage-attacker-editor" class="damage-pokemon-editor"></div>
             <details class="damage-advanced-side"><summary>Other battle modifiers</summary>
               <div class="damage-condition-grid damage-check-grid">
-                <label class="damage-check"><input id="damage-attacker-dynamax" type="checkbox">Dynamaxed</label>
                 <label class="damage-check"><input id="damage-attacker-gmax" type="checkbox">Gigantamax</label>
                 <label class="damage-check"><input id="damage-attacker-ability-on" type="checkbox" checked>Ability active</label>
                 <label class="damage-field"><span>Dynamax level</span><input id="damage-attacker-dynamax-level" class="text-input" type="number" min="0" max="10" value="10"></label>
@@ -311,7 +289,6 @@
             <div id="damage-defender-editor" class="damage-pokemon-editor"></div>
             <details class="damage-advanced-side"><summary>Other battle modifiers</summary>
               <div class="damage-condition-grid damage-check-grid">
-                <label class="damage-check"><input id="damage-defender-dynamax" type="checkbox">Dynamaxed</label>
                 <label class="damage-check"><input id="damage-defender-gmax" type="checkbox">Gigantamax</label>
                 <label class="damage-check"><input id="damage-defender-ability-on" type="checkbox" checked>Ability active</label>
                 <label class="damage-field"><span>Dynamax level</span><input id="damage-defender-dynamax-level" class="text-input" type="number" min="0" max="10" value="10"></label>

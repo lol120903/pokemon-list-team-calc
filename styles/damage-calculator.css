@@ -94,11 +94,6 @@
 #damage-view .page-heading { margin: 0; }
 #damage-view .page-heading h1 { font-size: 22px; }
 #damage-view .damage-intro { display: block; margin: -4px 0 0; font-size: 11px; }
-.damage-generation-control { display: grid; min-width: 0; gap: 4px; }
-.damage-generation-control > span { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
-.damage-generation-options { display: flex; flex-wrap: wrap; gap: 3px; }
-.damage-generation-button { min-width: 38px; min-height: 28px; padding: 3px 7px; border: 1px solid var(--control-border); border-radius: 6px; background: #141c29; color: var(--text-secondary); font-size: 10px; font-weight: 700; }
-.damage-generation-button:hover, .damage-generation-button.selected { border-color: var(--accent); background: var(--accent); color: #fff; }
 .damage-conditions { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
 .damage-conditions .section-heading { margin: 0; }
 .damage-field-block { display: grid; gap: 5px; min-width: 0; }
@@ -223,8 +218,191 @@
 .damage-custom-moves[hidden] { display: none; }
 .damage-custom-moves > span { grid-column: 1 / -1; }
 .damage-custom-moves .text-input { width: 100%; min-width: 0; min-height: 25px; padding: 3px; font-size: 10px; }
-.damage-move-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 7px 12px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: #141c29; }
-.damage-move-controls > span { align-self: center; color: var(--muted); font-size: 10px; font-weight: 700; }
-.damage-move-controls .damage-field { min-width: 88px; margin: 0; }
-.damage-move-controls .damage-field > input, .damage-move-controls .damage-field > select { min-height: 26px; padding: 3px 6px; font-size: 11px; }
-.damage-move-controls .damage-check { min-height: 27px; font-size: 11px; }
+/* Balanced Pokémon panels: setup, stats, and moves stay aligned on both sides. */
+.damage-sides {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.68fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.damage-sides > .damage-side {
+  gap: 8px;
+  padding: 14px;
+}
+
+.damage-sides > .damage-side:nth-child(1) {
+  order: 1;
+}
+
+.damage-sides > .damage-conditions {
+  order: 2;
+}
+
+.damage-sides > .damage-side:nth-child(2) {
+  order: 3;
+}
+
+.damage-side h2 {
+  margin: 0;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 18px;
+}
+
+.damage-side > .set-label {
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.damage-side > .set-select {
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.damage-pokemon-editor {
+  gap: 8px;
+}
+
+.damage-species-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.damage-species-row .damage-field {
+  margin: 0;
+  font-size: 11px;
+}
+
+.damage-species-row .damage-field input {
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.damage-type-readout {
+  min-width: 82px;
+  min-height: 36px;
+  justify-items: end;
+  font-size: 10px;
+}
+
+.damage-type-readout strong {
+  font-size: 12px;
+}
+
+.damage-editor-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 0;
+  border-block: 1px solid var(--border);
+}
+
+.damage-editor-fields .damage-field {
+  font-size: 10px;
+}
+
+.damage-editor-fields .damage-field > input,
+.damage-editor-fields .damage-field > select {
+  min-height: 34px;
+  font-size: 12px;
+}
+
+.damage-editor-fields .damage-tera-active,
+.damage-dynamax-toggle {
+  min-height: 34px;
+  font-size: 11px;
+}
+
+.damage-set-stat-table {
+  width: 100%;
+  overflow: visible;
+}
+
+.damage-stat-grid {
+  min-width: 0;
+  width: 100%;
+  gap: 3px;
+}
+
+.damage-stat-grid-row {
+  grid-template-columns: minmax(36px, 0.7fr) repeat(5, minmax(42px, 1fr));
+  gap: 4px;
+  min-height: 30px;
+  font-size: 11px;
+}
+
+.damage-stat-grid-head {
+  min-height: 24px;
+  font-size: 10px;
+}
+
+.damage-stat-grid-row .text-input,
+.damage-stat-grid-row select {
+  min-height: 28px;
+  font-size: 11px;
+}
+
+.damage-current-hp {
+  min-height: 18px;
+  margin: 0;
+  font-size: 11px;
+}
+
+.damage-side-moves {
+  display: grid;
+  gap: 5px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.damage-side-move-row {
+  display: grid;
+  grid-template-columns: minmax(112px, 1.25fr) minmax(126px, 1fr) auto minmax(72px, 0.7fr) 52px;
+  align-items: end;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #101722;
+}
+
+.damage-side-move-name,
+.damage-side-move-mode,
+.damage-side-move-hits {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.damage-side-move-name input,
+.damage-side-move-mode select,
+.damage-side-move-hits input {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 5px;
+  font-size: 11px;
+}
+
+.damage-side-move-meta {
+  align-self: center;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 9px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.damage-side-move-check {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
