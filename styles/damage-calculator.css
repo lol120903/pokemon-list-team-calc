@@ -358,7 +358,7 @@
 
 .damage-side-move-row {
   display: grid;
-  grid-template-columns: minmax(112px, 1.25fr) minmax(126px, 1fr) auto minmax(72px, 0.7fr) 52px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(68px, 0.7fr) 48px;
   align-items: end;
   gap: 6px;
   min-width: 0;
@@ -389,13 +389,68 @@
   font-size: 11px;
 }
 
-.damage-side-move-meta {
-  align-self: center;
+.damage-side-move-name input[type="hidden"] {
+  display: none;
+}
+
+.damage-move-picker-button,
+.damage-item-picker-button {
+  display: grid;
+  width: 100%;
   min-width: 0;
-  color: var(--text-secondary);
+  min-height: 34px;
+  align-content: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: #182232;
+  color: var(--text-primary);
+  font-size: 11px;
+  text-align: left;
+}
+
+.damage-move-picker-button:hover,
+.damage-item-picker-button:hover {
+  border-color: var(--focus);
+}
+
+.damage-move-picker-button > span {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.damage-move-button-meta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  color: var(--muted);
   font-size: 9px;
   line-height: 1.25;
-  overflow-wrap: anywhere;
+}
+
+.damage-move-button-meta .type-pill {
+  flex: 0 0 auto;
+}
+
+.damage-move-picker-button > .damage-picker-action {
+  color: var(--blue);
+  font-size: 10px;
+}
+
+.damage-item-picker-button {
+  min-height: 34px;
+  font-weight: 500;
+}
+
+.damage-drawer-options {
+  min-height: 0;
+}
+
+.damage-move-option .selector-move-heading {
+  flex-wrap: wrap;
 }
 
 .damage-side-move-check {

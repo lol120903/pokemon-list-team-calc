@@ -185,7 +185,15 @@ function updatePokemonPickerButton(side) {
   button.innerHTML = `<span><strong>${escapeHTML(titleCase(name))}</strong><small>${escapeHTML(source)}</small></span><span class="damage-picker-action">Choose</span>`;
 }
 
+function updateItemPickerButton(side) {
+  const button = $(`[data-open-damage-item="${side}"]`);
+  const item = $(`#damage-${side}-item`)?.value.trim();
+  if (button) button.textContent = item ? titleCase(item) : "Choose held item";
+}
+
 function getSpeciesAbilities(name) {
+  const contextAbilities = state.context.speciesAbilities?.[String(name).toLowerCase()];
+  if (Array.isArray(contextAbilities) && contextAbilities.length) return contextAbilities;
   const species = getSpeciesData(name)?.species;
   return Object.values(species?.abilities || {}).filter(Boolean);
 }
@@ -222,11 +230,20 @@ function renderDamagePokemonPicker() {
   const picker = state.pokemonPicker;
   const drawer = $("#damage-pokemon-drawer");
   if (!picker || !drawer) return;
+  document.body.classList.add("damage-picker-open");
   const sideName = picker.side === "attacker" ? "Pokémon 1" : "Pokémon 2";
+  const pickerLabel = picker.kind === "move"
+    ? `Choose a move for ${sideName}`
+    : picker.kind === "item"
+      ? `Choose a held item for ${sideName}`
+      : `Choose a Pokémon or saved set for ${sideName}`;
+  drawer.setAttribute("aria-label", pickerLabel);
+  if (picker.kind === "move") return renderDamageMovePicker(picker, drawer);
+  if (picker.kind === "item") return renderDamageItemPicker(picker, drawer);
   const records = getSpeciesRecords();
   const filteredSpecies = records.filter(({ name }) => {
     const { species } = getSpeciesData(name);
-    const abilities = Object.values(species?.abilities || {}).filter(Boolean);
+    const abilities = getSpeciesAbilities(name);
     const types = species?.types || [];
     return pokemonPickerMatches(name, "", abilities, types, picker);
   });
@@ -234,7 +251,7 @@ function renderDamagePokemonPicker() {
   const currentName = $(`#damage-${picker.side}-name`)?.value || "";
   const customList = visibleSpecies.map(({ name }) => {
     const { species } = getSpeciesData(name);
-    const abilities = Object.values(species?.abilities || {}).filter(Boolean);
+    const abilities = getSpeciesAbilities(name);
     return renderDamagePokemonOption({
       name,
       abilities,
@@ -247,7 +264,8 @@ function renderDamagePokemonPicker() {
     const members = (team.team || []).map((member, index) => {
       const name = member.name || `Pokémon ${member.id}`;
       const species = getSpeciesData(name)?.species;
-      const abilities = member.ability ? [member.ability] : Object.values(species?.abilities || {}).filter(Boolean);
+      const abilities = [...getSpeciesAbilities(name)];
+      if (member.ability && !abilities.some((ability) => toID(ability) === toID(member.ability))) abilities.push(member.ability);
       const types = species?.types || [];
       if (!pokemonPickerMatches(name, team.name, abilities, types, picker)) return "";
       const key = presetKey(team, index);
@@ -278,14 +296,75 @@ function renderDamagePokemonPicker() {
   requestAnimationFrame(() => drawer.classList.add("open"));
 }
 
+function renderDamageMovePicker(picker, drawer) {
+  const gen = Generations.get(currentGeneration());
+  const query = picker.query.trim().toLowerCase();
+  const moves = [...gen.moves].filter((move) => {
+    const category = String(move.category || "").toLowerCase();
+    const type = String(move.type || "").toLowerCase();
+    if (picker.category !== "all" && category !== picker.category) return false;
+    if (picker.type !== "all" && type !== picker.type) return false;
+    return !query || [move.name, move.type, move.category].some((value) => String(value || "").toLowerCase().includes(query));
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  const currentMove = $(`[data-side-move="${picker.side}"][data-side-move-index="${picker.index}"]`)?.value || "";
+  const moveOptions = moves.slice(0, 160).map((move) => {
+    const type = String(move.type || "");
+    const category = String(move.category || "Move");
+    const power = category === "Status" ? "Status" : move.basePower ? `${move.basePower} power` : "Variable power";
+    const color = TYPE_COLORS[type.toLowerCase()] || "#8793a7";
+    return `<button class="selector-option damage-move-option" type="button" data-select-damage-move="${escapeHTML(move.name)}"><span class="selector-move-heading"><span class="type-pill" style="--type-color:${color}">${escapeHTML(type)}</span><strong>${escapeHTML(titleCase(move.name))}</strong><span class="selector-move-category">${escapeHTML(category)} · ${escapeHTML(power)}</span>${toID(currentMove) === toID(move.name) ? `<span class="selector-selected">Selected</span>` : ""}</span></button>`;
+  }).join("");
+  const typeOptions = TYPE_OPTIONS.filter(Boolean).map((type) => `<option value="${escapeHTML(type.toLowerCase())}" ${picker.type === type.toLowerCase() ? "selected" : ""}>${escapeHTML(type)}</option>`).join("");
+  const categories = [["all", "All categories"], ["status", "Status"], ["special", "Special"], ["physical", "Physical"]];
+  const categoryOptions = categories.map(([value, label]) => `<option value="${value}" ${picker.category === value ? "selected" : ""}>${label}</option>`).join("");
+  drawer.innerHTML = `<header class="selector-heading"><div><p class="eyebrow">${picker.side === "attacker" ? "Pokémon 1" : "Pokémon 2"} · Move ${picker.index + 1}</p><h2>Choose a move</h2></div><button class="icon-button" type="button" data-close-damage-pokemon aria-label="Close move selector">×</button></header>
+    <label class="selector-search-label" for="damage-pokemon-search">Search moves</label><input id="damage-pokemon-search" class="text-input selector-search" type="search" value="${escapeHTML(picker.query)}" placeholder="Search by move, type, or category" autocomplete="off">
+    <div class="selector-filters"><label>Category<select data-damage-picker-category>${categoryOptions}</select></label><label>Type<select data-damage-picker-type><option value="all">All types</option>${typeOptions}</select></label></div>
+    <div class="selector-options damage-drawer-options">${moveOptions || `<p class="selector-empty">No moves match these filters.</p>`}</div>
+    ${moves.length > 160 ? `<p class="selector-footnote">Showing 160 of ${moves.length.toLocaleString()} matches. Refine your search to see more.</p>` : ""}`;
+  drawer.hidden = false;
+  drawer.setAttribute("aria-hidden", "false");
+  requestAnimationFrame(() => drawer.classList.add("open"));
+}
+
+function renderDamageItemPicker(picker, drawer) {
+  const query = picker.query.trim().toLowerCase();
+  const items = [...Generations.get(currentGeneration()).items]
+    .map(({ name }) => name)
+    .sort((a, b) => a.localeCompare(b));
+  const matches = items.filter((name) => name.toLowerCase().includes(query));
+  const currentItem = $(`#damage-${picker.side}-item`)?.value || "";
+  const itemOptions = matches.slice(0, 160).map((name) => `<button class="selector-option" type="button" data-select-damage-item="${escapeHTML(name)}"><span>${escapeHTML(titleCase(name))}${toID(currentItem) === toID(name) ? ` <span class="selector-selected">Selected</span>` : ""}</span></button>`).join("");
+  drawer.innerHTML = `<header class="selector-heading"><div><p class="eyebrow">${picker.side === "attacker" ? "Pokémon 1" : "Pokémon 2"} · Held item</p><h2>Choose an item</h2></div><button class="icon-button" type="button" data-close-damage-pokemon aria-label="Close item selector">×</button></header>
+    <label class="selector-search-label" for="damage-pokemon-search">Search items</label><input id="damage-pokemon-search" class="text-input selector-search" type="search" value="${escapeHTML(picker.query)}" placeholder="Search held items" autocomplete="off">
+    <div class="selector-options damage-drawer-options"><button class="selector-option" type="button" data-select-damage-item=""><span>Remove held item</span></button>${itemOptions || `<p class="selector-empty">No items match this search.</p>`}</div>
+    ${matches.length > 160 ? `<p class="selector-footnote">Showing 160 of ${matches.length.toLocaleString()} matches. Refine your search to see more.</p>` : ""}`;
+  drawer.hidden = false;
+  drawer.setAttribute("aria-hidden", "false");
+  requestAnimationFrame(() => drawer.classList.add("open"));
+}
+
 function openDamagePokemonPicker(side) {
-  state.pokemonPicker = { side, query: "", type: "all", ability: "all", expandedCustom: true, expandedTeams: new Set() };
+  state.pokemonPicker = { kind: "pokemon", side, query: "", type: "all", ability: "all", expandedCustom: true, expandedTeams: new Set() };
+  renderDamagePokemonPicker();
+  $("#damage-pokemon-search")?.focus({ preventScroll: true });
+}
+
+function openDamageMovePicker(side, index) {
+  state.pokemonPicker = { kind: "move", side, index, query: "", type: "all", category: "all" };
+  renderDamagePokemonPicker();
+  $("#damage-pokemon-search")?.focus({ preventScroll: true });
+}
+
+function openDamageItemPicker(side) {
+  state.pokemonPicker = { kind: "item", side, query: "" };
   renderDamagePokemonPicker();
   $("#damage-pokemon-search")?.focus({ preventScroll: true });
 }
 
 function closeDamagePokemonPicker() {
   state.pokemonPicker = null;
+  document.body.classList.remove("damage-picker-open");
   const drawer = $("#damage-pokemon-drawer");
   if (!drawer) return;
   drawer.hidden = true;
@@ -337,8 +416,7 @@ function hydrateSideEditor(side, preset, customName = "") {
       <label class="damage-field"><span>Gender</span><select id="damage-${side}-gender"></select></label>
       <label class="damage-field"><span>Nature</span><select id="damage-${side}-nature">${natureOptions(nature)}</select></label>
       <label class="damage-field"><span>Ability</span><select id="damage-${side}-ability"></select></label>
-      <label class="damage-field"><span>Item</span><input id="damage-${side}-item" class="text-input" list="damage-${side}-item-options" value="${escapeHTML(member?.item ? titleCase(member.item) : "")}" placeholder="No item"></label>
-      <datalist id="damage-${side}-item-options"></datalist>
+      <div class="damage-field"><span>Item</span><input id="damage-${side}-item" type="hidden" value="${escapeHTML(member?.item ? titleCase(member.item) : "")}"><button class="damage-item-picker-button" type="button" data-open-damage-item="${side}"></button></div>
       <label class="damage-field"><span>Status</span><select id="damage-${side}-status">${selectMarkup(STATUS_OPTIONS)}</select></label>
       <label class="damage-field"><span>Current HP (%)</span><input id="damage-${side}-hp" class="text-input" type="number" min="1" max="100" value="100"></label>
       <button class="damage-field-button damage-dynamax-toggle" type="button" data-dynamax-toggle="${side}" aria-pressed="false">Dynamax</button>
@@ -349,16 +427,15 @@ function hydrateSideEditor(side, preset, customName = "") {
     <div class="damage-side-moves" aria-label="${side === "attacker" ? "Pokémon 1" : "Pokémon 2"} moves">
       ${Array.from({ length: 4 }, (_, index) => `
         <div class="damage-side-move-row">
-          <label class="damage-side-move-name">
+          <div class="damage-side-move-name">
             <span>Move ${index + 1}</span>
-            <input class="text-input" list="damage-${side}-move-options" data-side-move="${side}" data-side-move-index="${index}" value="${escapeHTML(presetMoves[index] ? titleCase(presetMoves[index]) : "")}" placeholder="Choose a move..." aria-label="${side === "attacker" ? "Pokémon 1" : "Pokémon 2"} move ${index + 1}">
-          </label>
-          <span class="damage-side-move-meta" data-side-move-meta="${side}" data-side-move-index="${index}">Type · Power · Category</span>
+            <input type="hidden" data-side-move="${side}" data-side-move-index="${index}" value="${escapeHTML(presetMoves[index] ? titleCase(presetMoves[index]) : "")}">
+            <button class="damage-move-picker-button" type="button" data-open-damage-move="${side}" data-side-move-index="${index}" aria-label="Choose ${side === "attacker" ? "Pokémon 1" : "Pokémon 2"} move ${index + 1}"></button>
+          </div>
           <label class="damage-side-move-check"><input type="checkbox" data-side-move-critical="${side}" data-side-move-index="${index}">Crit</label>
           <label class="damage-side-move-mode"><span>Mode</span><select data-side-move-mode="${side}" data-side-move-index="${index}"><option value="normal">Normal</option><option value="z">Z-Move</option><option value="max">Max Move</option></select></label>
           <label class="damage-side-move-hits"><span>Hits</span><input class="text-input" type="number" min="1" max="10" value="1" data-side-move-hits="${side}" data-side-move-index="${index}"></label>
         </div>`).join("")}
-      <datalist id="damage-${side}-move-options"></datalist>
     </div>`;
   populateSideOptions(side, gen);
   state.editorPresets[side] = preset ? presetKey(preset.team, preset.index) : "custom";
@@ -370,6 +447,7 @@ function hydrateSideEditor(side, preset, customName = "") {
     updatePokemonReadout(side);
   }
   updatePokemonPickerButton(side);
+  updateItemPickerButton(side);
 }
 
 function natureOptions(selected = "Hardy") {
@@ -402,7 +480,7 @@ function updatePokemonReadout(side, speciesChanged = false) {
   }
   if (speciesChanged) {
     const ability = $(`#damage-${side}-ability`);
-    const abilities = Object.values(species.abilities || {}).filter(Boolean);
+    const abilities = getSpeciesAbilities(name);
     const previous = ability.value;
     ability.innerHTML = abilities.map((value) => `<option value="${escapeHTML(value)}">${escapeHTML(titleCase(value))}</option>`).join("");
     ability.value = abilities.includes(previous) ? previous : abilities[0] || "";
@@ -447,24 +525,28 @@ function syncSideMoveRows(side) {
   document.querySelectorAll(`[data-side-move="${side}"]`).forEach((input) => {
     const index = input.dataset.sideMoveIndex;
     const detail = gen.moves.get(toID(input.value));
-    const meta = document.querySelector(`[data-side-move-meta="${side}"][data-side-move-index="${index}"]`);
-    if (!meta) return;
-    if (!detail) {
-      meta.textContent = "Type · Power · Category";
+    const button = document.querySelector(`[data-open-damage-move="${side}"][data-side-move-index="${index}"]`);
+    if (!button) return;
+    if (!input.value) {
+      button.innerHTML = `<strong>Choose a move</strong><span class="damage-picker-action">Browse</span>`;
+      button.setAttribute("aria-label", `Choose ${side === "attacker" ? "Pokémon 1" : "Pokémon 2"} move ${Number(index) + 1}`);
       return;
     }
-    const power = detail.category === "Status" ? "No power" : `${detail.basePower || "Variable"} power`;
-    meta.textContent = `${detail.type || "Unknown"} · ${power} · ${detail.category || "Unknown"}`;
+    if (!detail) {
+      button.innerHTML = `<strong>${escapeHTML(titleCase(input.value))}</strong><span class="damage-move-button-meta">Move details unavailable</span>`;
+      button.setAttribute("aria-label", `${side === "attacker" ? "Pokémon 1" : "Pokémon 2"} move ${Number(index) + 1}: ${titleCase(input.value)}`);
+      return;
+    }
+    const type = String(detail.type || "");
+    const color = TYPE_COLORS[type.toLowerCase()] || "#8793a7";
+    const category = titleCase(detail.category || "Unknown");
+    const power = category === "Status" ? "" : ` · ${detail.basePower || "Variable"} power`;
+    button.innerHTML = `<strong>${escapeHTML(titleCase(input.value))}</strong><span class="damage-move-button-meta">${type ? `<span class="type-pill" style="--type-color:${color}">${escapeHTML(titleCase(type))}</span>` : ""}<span>${type ? " · " : ""}${escapeHTML(category)}${power}</span></span>`;
+    button.setAttribute("aria-label", `${side === "attacker" ? "Pokémon 1" : "Pokémon 2"} move ${Number(index) + 1}: ${titleCase(input.value)}, ${type ? `${titleCase(type)} type, ` : ""}${category}${power ? `, ${power.slice(3)}` : ""}`);
   });
 }
 
 function populateSideOptions(side, gen) {
-  const moveList = $(`#damage-${side}-move-options`);
-  const itemList = $(`#damage-${side}-item-options`);
-  const moves = [...gen.moves].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
-  const items = [...gen.items].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
-  if (moveList) moveList.innerHTML = moves.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
-  if (itemList) itemList.innerHTML = items.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
   const nature = $(`#damage-${side}-nature`);
   if (nature) {
     const previous = nature.value || "Hardy";
@@ -531,6 +613,7 @@ function syncPresetPanel(side, resetMove = false) {
     }).join("")
     : '<p class="muted damage-no-moves">Choose moves in this Pokémon panel or select a saved set.</p>';
   updatePokemonPickerButton(side);
+  updateItemPickerButton(side);
 }
 
 function populateGenerationData() {
@@ -733,9 +816,11 @@ function queueCalculation() {
 
 export function updateDamageCalculatorContext(context) {
   state.context = context;
+  speciesAbilityOptions = null;
   if (!state.initialized) return;
   renderPresets("attacker");
   renderPresets("defender");
+  for (const side of ["attacker", "defender"]) updatePokemonReadout(side, true);
   if (state.pokemonPicker) renderDamagePokemonPicker();
   queueCalculation();
 }
@@ -747,21 +832,27 @@ export function initializeDamageCalculator() {
   renderPresets("attacker");
   renderPresets("defender");
   populateGenerationData();
-  // Preset rendering can align the generation to the selected team. Rebuild
-  // previews after generation controls and custom-Pokémon options are ready.
+  // Rebuild previews after panel options and custom Pokémon are initialized.
   syncPresetPanel("attacker");
   syncPresetPanel("defender");
   const container = $("#damage-view");
   container.addEventListener("change", (event) => {
     syncFieldButtons();
-    if (event.target.matches("[data-damage-picker-type]")) {
+    if (event.target.matches("[data-damage-picker-category]")) {
+      if (!state.pokemonPicker) return;
+      state.pokemonPicker.category = event.target.value;
+      renderDamagePokemonPicker();
+      $("[data-damage-picker-category]")?.focus({ preventScroll: true });
+    } else if (event.target.matches("[data-damage-picker-type]")) {
       if (!state.pokemonPicker) return;
       state.pokemonPicker.type = event.target.value;
       renderDamagePokemonPicker();
+      $("[data-damage-picker-type]")?.focus({ preventScroll: true });
     } else if (event.target.matches("[data-damage-picker-ability]")) {
       if (!state.pokemonPicker) return;
       state.pokemonPicker.ability = event.target.value;
       renderDamagePokemonPicker();
+      $("[data-damage-picker-ability]")?.focus({ preventScroll: true });
     } else if (event.target.matches("[data-side-move]")) {
       const side = event.target.dataset.sideMove;
       syncSideMoveRows(side);
@@ -778,15 +869,36 @@ export function initializeDamageCalculator() {
       openDamagePokemonPicker(pickerButton.dataset.openDamagePokemon);
       return;
     }
+    const movePickerButton = event.target.closest("[data-open-damage-move]");
+    if (movePickerButton) {
+      openDamageMovePicker(movePickerButton.dataset.openDamageMove, Number(movePickerButton.dataset.sideMoveIndex));
+      return;
+    }
+    const itemPickerButton = event.target.closest("[data-open-damage-item]");
+    if (itemPickerButton) {
+      openDamageItemPicker(itemPickerButton.dataset.openDamageItem);
+      return;
+    }
     if (event.target.closest("[data-close-damage-pokemon]")) {
       closeDamagePokemonPicker();
       return;
     }
     const customSpecies = event.target.closest("[data-select-damage-species]");
     const teamSet = event.target.closest("[data-select-damage-preset]");
-    if (customSpecies || teamSet) {
+    const selectedMove = event.target.closest("[data-select-damage-move]");
+    const selectedItem = event.target.closest("[data-select-damage-item]");
+    if (customSpecies || teamSet || selectedMove || selectedItem) {
       const { side } = state.pokemonPicker;
-      if (customSpecies) {
+      if (selectedMove) {
+        const index = state.pokemonPicker.index;
+        const input = document.querySelector(`[data-side-move="${side}"][data-side-move-index="${index}"]`);
+        if (input) input.value = selectedMove.dataset.selectDamageMove;
+        syncSideMoveRows(side);
+        syncPresetPanel(side);
+      } else if (selectedItem) {
+        $(`#damage-${side}-item`).value = selectedItem.dataset.selectDamageItem;
+        updateItemPickerButton(side);
+      } else if (customSpecies) {
         const selectedSpecies = customSpecies.dataset.selectDamageSpecies;
         if (side === "attacker") state.attackerPreset = "custom";
         else state.defenderPreset = "custom";

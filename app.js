@@ -19,9 +19,11 @@ import { fetchJsonWithCache } from "./api-cache.mjs";
 import { createTeamMember, formatShowdownSet as formatTeamSet, parseShowdownTeam as parseTeamSet } from "./team-format.mjs";
 
 const API = "https://pokeapi.co/api/v2";
+const DEX_METADATA_CACHE_KEY = "pokebench-dex-metadata-v1";
 const CATALOG_PAGE_SIZE = 200;
-const DETAIL_BATCH_SIZE = 12;
-const DETAIL_RENDER_INTERVAL = 48;
+const DETAIL_BATCH_SIZE = 48;
+const DETAIL_RENDER_INTERVAL = 192;
+const DETAIL_CONCURRENCY = 8;
 const DEX_SEARCH_DEBOUNCE_MS = 140;
 const API_CACHE_NAME = "pokebench-api-cache-v1";
 const API_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
@@ -287,12 +289,25 @@ async function mapWithLimit(items, limit, worker) {
   return results;
 }
 
+function isFreshDexMetadataCache(cached, version, entries) {
+  if (!cached || !Array.isArray(cached.data) || cached.data.length !== entries.length
+    || !Number.isFinite(cached.cachedAt) || Date.now() - cached.cachedAt >= API_CACHE_TTL) return false;
+  const cachedById = new Map(cached.data.map((metadata) => [Number(metadata.id), metadata]));
+  return cachedById.size === entries.length && entries.every(({ id }) => {
+    const metadata = cachedById.get(id);
+    return metadata?.version === version && typeof metadata.name === "string"
+      && metadata.stats && Array.isArray(metadata.types) && Array.isArray(metadata.abilities)
+      && Array.isArray(metadata.moves) && Array.isArray(metadata.eggGroups)
+      && Array.isArray(metadata.evolvesInto);
+  });
+}
+
 async function loadCatalog() {
   const status = $("#dex-status");
   state.dexCatalogLoading = true;
   state.dexCatalogProgress = 0;
   status.textContent = "Loading Pokedex catalog...";
-  renderDexPage();
+  renderDexPageIfVisible();
   try {
     const results = [];
     let offset = 0;
@@ -329,17 +344,37 @@ async function loadCatalog() {
 async function loadAllDexMetadata() {
   const runId = ++state.dexLoadRunId;
   const entries = state.dex;
+  let version = state.version;
   state.dexDetailsLoading = true;
   state.dexDetailProgress = 0;
   state.dexDetailFailures.clear();
   state.dexMetadata.clear();
   $("#dex-status").textContent = `Loading Pokémon details: 0 / ${entries.length.toLocaleString()}`;
-  renderDexPage();
-  let version = state.version;
+  renderDexPageIfVisible();
+  const cached = await readCachedJSON(`${DEX_METADATA_CACHE_KEY}:${version}`);
+  if (runId !== state.dexLoadRunId) return;
+  if (version !== state.version) {
+    state.dexDetailsLoading = false;
+    void loadAllDexMetadata();
+    return;
+  }
+  if (isFreshDexMetadataCache(cached, version, entries)) {
+    for (const metadata of cached.data) {
+      state.dexMetadata.set(metadata.id, metadata);
+      state.listDetails.set(metadata.id, metadata);
+    }
+    state.dexDetailProgress = entries.length;
+    state.dexDetailsLoading = false;
+    renderDexPageIfVisible();
+    renderTeamOverview();
+    renderTeam();
+    syncDamageCalculatorContext();
+    return;
+  }
   let offset = 0;
   while (offset < entries.length) {
     const batch = entries.slice(offset, offset + DETAIL_BATCH_SIZE);
-    const results = await mapWithLimit(batch, 6, (entry) => loadDexMetadata(entry.id));
+    const results = await mapWithLimit(batch, DETAIL_CONCURRENCY, (entry) => loadDexMetadata(entry.id));
     if (runId !== state.dexLoadRunId) return;
     if (version !== state.version) {
       version = state.version;
@@ -347,7 +382,7 @@ async function loadAllDexMetadata() {
       state.dexDetailFailures.clear();
       state.dexDetailProgress = 0;
       offset = 0;
-      renderDexPage();
+      renderDexPageIfVisible();
       continue;
     }
     results.forEach((result, index) => {
@@ -356,16 +391,21 @@ async function loadAllDexMetadata() {
     offset += batch.length;
     state.dexDetailProgress = offset;
     if (offset % DETAIL_RENDER_INTERVAL === 0 || offset >= entries.length) {
-      renderDexPage();
+      renderDexPageIfVisible();
       renderTeamOverview();
+      if (!isPokedexVisible()) $("#dex-status").textContent = `Loading Pokémon details: ${offset.toLocaleString()} / ${entries.length.toLocaleString()}`;
     }
     else $("#dex-status").textContent = `Loading Pokémon details: ${offset.toLocaleString()} / ${entries.length.toLocaleString()}`;
   }
   if (runId !== state.dexLoadRunId) return;
   state.dexDetailsLoading = false;
-  await renderDexPage();
+  renderDexPageIfVisible();
   renderTeamOverview();
   renderTeam();
+  if (!state.dexDetailFailures.size && !state.staleCacheUrls.size && state.dexMetadata.size === entries.length) {
+    void writeCachedJSON(`${DEX_METADATA_CACHE_KEY}:${version}`, [...state.dexMetadata.values()]);
+  }
+  syncDamageCalculatorContext();
 }
 
 async function retryFailedDexMetadata() {
@@ -377,8 +417,8 @@ async function retryFailedDexMetadata() {
   state.dexDetailsLoading = true;
   state.dexDetailFailures.clear();
   state.dexDetailProgress = state.dex.length - entries.length;
-  renderDexPage();
-  const results = await mapWithLimit(entries, 6, (entry) => loadDexMetadata(entry.id));
+  renderDexPageIfVisible();
+  const results = await mapWithLimit(entries, DETAIL_CONCURRENCY, (entry) => loadDexMetadata(entry.id));
   if (runId !== state.dexLoadRunId) return;
   if (version !== state.version) {
     state.dexDetailsLoading = false;
@@ -390,9 +430,10 @@ async function retryFailedDexMetadata() {
   });
   state.dexDetailProgress = state.dex.length - state.dexDetailFailures.size;
   state.dexDetailsLoading = false;
-  renderDexPage();
+  renderDexPageIfVisible();
   renderTeamOverview();
   renderTeam();
+  syncDamageCalculatorContext();
 }
 
 function refreshCachedMovesForVersion(version) {
@@ -825,6 +866,14 @@ function clearColumnFilter() {
   renderDexPage();
 }
 
+function isPokedexVisible() {
+  return $("#pokedex-view").classList.contains("active");
+}
+
+function renderDexPageIfVisible() {
+  if (isPokedexVisible()) renderDexPage();
+}
+
 function renderDexPage() {
   const filtered = getFilteredCatalog();
   const visibleColumnCount = visibleDexColumnCount();
@@ -1015,7 +1064,10 @@ function getDamageCalculatorContext() {
       return { ...member, name: data?.name || `pokemon-${member.id}` };
     }),
   }));
-  return { teams, activeTeamId: state.activeTeamId, version: state.version };
+  const speciesAbilities = Object.fromEntries([...state.listDetails.values()]
+    .filter((pokemon) => pokemon.name && pokemon.abilities?.length)
+    .map((pokemon) => [pokemon.name.toLowerCase(), pokemon.abilities.map(({ name }) => name)]));
+  return { teams, speciesAbilities, activeTeamId: state.activeTeamId, version: state.version };
 }
 
 function makeTeamId() {
