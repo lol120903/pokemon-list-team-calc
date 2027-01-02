@@ -267,8 +267,9 @@
         <div class="damage-sides">
           <section class="panel damage-side" aria-labelledby="damage-attacker-title">
             <h2 id="damage-attacker-title">Pokémon 1</h2>
-            <label class="set-label" for="damage-attacker-preset">Saved set or custom Pokémon</label>
-            <select id="damage-attacker-preset" class="set-select"><option value="custom">Custom Pokémon</option></select>
+            <label class="set-label">Choose Pokémon or saved set</label>
+            <button id="damage-attacker-pokemon-picker" class="damage-pokemon-picker-button" type="button" data-open-damage-pokemon="attacker"></button>
+            <input id="damage-attacker-preset" type="hidden" value="custom">
             <div id="damage-attacker-editor" class="damage-pokemon-editor"></div>
             <details class="damage-advanced-side"><summary>Other battle modifiers</summary>
               <div class="damage-condition-grid damage-check-grid">
@@ -284,8 +285,9 @@
 
           <section class="panel damage-side" aria-labelledby="damage-defender-title">
             <h2 id="damage-defender-title">Pokémon 2</h2>
-            <label class="set-label" for="damage-defender-preset">Saved set or custom Pokémon</label>
-            <select id="damage-defender-preset" class="set-select"><option value="custom">Custom Pokémon</option></select>
+            <label class="set-label">Choose Pokémon or saved set</label>
+            <button id="damage-defender-pokemon-picker" class="damage-pokemon-picker-button" type="button" data-open-damage-pokemon="defender"></button>
+            <input id="damage-defender-preset" type="hidden" value="custom">
             <div id="damage-defender-editor" class="damage-pokemon-editor"></div>
             <details class="damage-advanced-side"><summary>Other battle modifiers</summary>
               <div class="damage-condition-grid damage-check-grid">
@@ -365,6 +367,7 @@
         </div>
 
         </div>
+        <aside id="damage-pokemon-drawer" class="team-selector-drawer damage-pokemon-drawer" aria-label="Choose a Pokémon or saved set" aria-hidden="true" hidden></aside>
       </section>
     </main>
 
