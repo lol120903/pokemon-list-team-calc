@@ -15,6 +15,7 @@ const WEATHER_OPTIONS = ["", "Sun", "Rain", "Sand", "Hail", "Snow", "Harsh Sunsh
 const TYPE_OPTIONS = ["", "Normal", "Fire", "Water", "Electric", "Grass", "Ice", "Fighting", "Poison", "Ground", "Flying", "Psychic", "Bug", "Rock", "Ghost", "Dragon", "Dark", "Steel", "Fairy", "Stellar"];
 let speciesRecords;
 let speciesRecordsById;
+let speciesAbilityOptions;
 const SIDE_FIELD_CONTROLS = [
   ["isSR", "Stealth Rock", "check"], ["spikes", "Spikes", "number"],
   ["isReflect", "Reflect", "check"], ["isLightScreen", "Light Screen", "check"],
@@ -40,6 +41,7 @@ const state = {
   defenderPreset: "",
   activeMoveSide: "attacker",
   attackerMove: "",
+  pokemonPicker: null,
   renderTimer: 0,
   initialized: false,
   editorPresets: { attacker: null, defender: null },
@@ -153,16 +155,10 @@ function selectMarkup(options, value = "") {
 }
 
 function renderPresets(side, selectNewPreset = false) {
-  const element = $(`#damage-${side}-preset`);
-  if (!element) return;
   const previous = side === "attacker" ? state.attackerPreset : state.defenderPreset;
   const allSets = sets();
-  const options = [["custom", "Custom Pokémon"]];
-  for (const { team, index, member } of allSets) {
-    options.push([presetKey(team, index), presetLabel({ team, index, member })]);
-  }
   let next = previous;
-  if (!options.some(([value]) => value === next)) {
+  if (next !== "custom" && !allSets.some(({ team, index }) => presetKey(team, index) === next)) {
     const activePreset = allSets.find(({ team }) => team.id === state.context.activeTeamId);
     if (side === "attacker") next = activePreset ? presetKey(activePreset.team, activePreset.index) : allSets[0] ? presetKey(allSets[0].team, allSets[0].index) : "custom";
     else {
@@ -172,11 +168,129 @@ function renderPresets(side, selectNewPreset = false) {
     }
   }
   if (side === "defender" && selectNewPreset && previous === "custom") next = previous;
-  element.innerHTML = options.map(([value, label]) => `<option value="${escapeHTML(value)}">${escapeHTML(label)}</option>`).join("");
-  element.value = next;
   if (side === "attacker") state.attackerPreset = next;
   else state.defenderPreset = next;
   syncPresetPanel(side, selectNewPreset);
+}
+
+function updatePokemonPickerButton(side) {
+  const button = $(`#damage-${side}-pokemon-picker`);
+  const presetInput = $(`#damage-${side}-preset`);
+  if (!button || !presetInput) return;
+  const key = side === "attacker" ? state.attackerPreset : state.defenderPreset;
+  const preset = getPreset(key);
+  const name = $(`#damage-${side}-name`)?.value || (side === "attacker" ? "Pikachu" : "Charizard");
+  const source = preset ? `${preset.team.name || "Untitled team"} · Saved set` : "Custom Pokémon";
+  presetInput.value = preset ? key : "custom";
+  button.innerHTML = `<span><strong>${escapeHTML(titleCase(name))}</strong><small>${escapeHTML(source)}</small></span><span class="damage-picker-action">Choose</span>`;
+}
+
+function getSpeciesAbilities(name) {
+  const species = getSpeciesData(name)?.species;
+  return Object.values(species?.abilities || {}).filter(Boolean);
+}
+
+function getPokemonPickerAbilities() {
+  if (!speciesAbilityOptions) {
+    speciesAbilityOptions = [...new Set(getSpeciesRecords().flatMap(({ name }) => getSpeciesAbilities(name)))]
+      .sort((a, b) => a.localeCompare(b));
+  }
+  return speciesAbilityOptions;
+}
+
+function pokemonPickerMatches(name, teamName, abilities, types, picker) {
+  if (picker.type !== "all" && !types.some((type) => type.toLowerCase() === picker.type)) return false;
+  if (picker.ability !== "all" && !abilities.some((ability) => toID(ability) === picker.ability)) return false;
+  const query = picker.query.trim().toLowerCase();
+  if (!query) return true;
+  return [name, teamName, ...abilities, ...types].some((value) => String(value || "").toLowerCase().includes(query));
+}
+
+function renderDamagePokemonOption({ name, teamName = "", abilities = [], types = [], presetKeyValue = "", selected = false, custom = false }) {
+  const typePills = types.map((type) => {
+    const color = TYPE_COLORS[type.toLowerCase()] || "#8793a7";
+    return `<span class="type-pill" style="--type-color:${color}">${escapeHTML(type)}</span>`;
+  }).join("");
+  const abilityText = abilities.length ? `Ability: ${abilities.map((ability) => titleCase(ability)).join(", ")}` : "Ability not set";
+  const buttonData = custom
+    ? `data-select-damage-species="${escapeHTML(name)}"`
+    : `data-select-damage-preset="${escapeHTML(presetKeyValue)}"`;
+  return `<button class="selector-option damage-pokemon-option" type="button" ${buttonData}><span class="selector-move-heading"><strong>${escapeHTML(titleCase(name))}</strong>${typePills}${selected ? `<span class="selector-selected">Selected</span>` : ""}</span><span class="damage-pokemon-option-meta">${escapeHTML(teamName ? `${teamName} · ` : "")}${escapeHTML(abilityText)}</span></button>`;
+}
+
+function renderDamagePokemonPicker() {
+  const picker = state.pokemonPicker;
+  const drawer = $("#damage-pokemon-drawer");
+  if (!picker || !drawer) return;
+  const sideName = picker.side === "attacker" ? "Pokémon 1" : "Pokémon 2";
+  const records = getSpeciesRecords();
+  const filteredSpecies = records.filter(({ name }) => {
+    const { species } = getSpeciesData(name);
+    const abilities = Object.values(species?.abilities || {}).filter(Boolean);
+    const types = species?.types || [];
+    return pokemonPickerMatches(name, "", abilities, types, picker);
+  });
+  const visibleSpecies = filteredSpecies.slice(0, 120);
+  const currentName = $(`#damage-${picker.side}-name`)?.value || "";
+  const customList = visibleSpecies.map(({ name }) => {
+    const { species } = getSpeciesData(name);
+    const abilities = Object.values(species?.abilities || {}).filter(Boolean);
+    return renderDamagePokemonOption({
+      name,
+      abilities,
+      types: species?.types || [],
+      custom: true,
+      selected: (picker.side === "attacker" ? state.attackerPreset : state.defenderPreset) === "custom" && toID(currentName) === toID(name),
+    });
+  }).join("");
+  const teamGroups = state.context.teams.map((team) => {
+    const members = (team.team || []).map((member, index) => {
+      const name = member.name || `Pokémon ${member.id}`;
+      const species = getSpeciesData(name)?.species;
+      const abilities = member.ability ? [member.ability] : Object.values(species?.abilities || {}).filter(Boolean);
+      const types = species?.types || [];
+      if (!pokemonPickerMatches(name, team.name, abilities, types, picker)) return "";
+      const key = presetKey(team, index);
+      return renderDamagePokemonOption({
+        name,
+        teamName: team.name || "Untitled team",
+        abilities,
+        types,
+        presetKeyValue: key,
+        selected: (picker.side === "attacker" ? state.attackerPreset : state.defenderPreset) === key,
+      });
+    }).filter(Boolean);
+    if (!members.length) return "";
+    const expanded = picker.expandedTeams.has(team.id) ? "open" : "";
+    return `<details class="damage-picker-group" data-damage-picker-team="${escapeHTML(team.id)}" ${expanded}><summary>${escapeHTML(team.name || "Untitled team")}<span>${members.length}</span></summary><div class="damage-picker-options">${members.join("")}</div></details>`;
+  }).join("");
+  const customExpanded = picker.expandedCustom ? "open" : "";
+  const typeOptions = TYPE_OPTIONS.filter(Boolean).map((type) => `<option value="${escapeHTML(type.toLowerCase())}" ${picker.type === type.toLowerCase() ? "selected" : ""}>${escapeHTML(type)}</option>`).join("");
+  const abilityOptions = getPokemonPickerAbilities().map((ability) => `<option value="${escapeHTML(toID(ability))}" ${picker.ability === toID(ability) ? "selected" : ""}>${escapeHTML(titleCase(ability))}</option>`).join("");
+  drawer.innerHTML = `<header class="selector-heading"><div><p class="eyebrow">Pokémon selection · ${escapeHTML(sideName)}</p><h2>Choose Pokémon or set</h2></div><button class="icon-button" type="button" data-close-damage-pokemon aria-label="Close Pokémon selector">×</button></header>
+    <label class="selector-search-label" for="damage-pokemon-search">Search Pokémon or team</label>
+    <input id="damage-pokemon-search" class="text-input selector-search" type="search" value="${escapeHTML(picker.query)}" placeholder="Search by Pokémon, team, ability, or type" autocomplete="off">
+    <div class="selector-filters"><label>Type<select data-damage-picker-type><option value="all">All types</option>${typeOptions}</select></label><label>Ability<select data-damage-picker-ability><option value="all">All abilities</option>${abilityOptions}</select></label></div>
+    <div class="damage-picker-groups"><details class="damage-picker-group" data-damage-picker-custom ${customExpanded}><summary>Custom Pokémon<span>${filteredSpecies.length.toLocaleString()}</span></summary><div class="damage-picker-options">${customList || `<p class="selector-empty">No custom Pokémon match these filters.</p>`}</div>${filteredSpecies.length > visibleSpecies.length ? `<p class="selector-footnote">Showing 120 of ${filteredSpecies.length.toLocaleString()} matches. Refine your search to see more.</p>` : ""}</details>
+    ${teamGroups || `<p class="selector-empty">No saved team sets match these filters.</p>`}</div>`;
+  drawer.hidden = false;
+  drawer.setAttribute("aria-hidden", "false");
+  requestAnimationFrame(() => drawer.classList.add("open"));
+}
+
+function openDamagePokemonPicker(side) {
+  state.pokemonPicker = { side, query: "", type: "all", ability: "all", expandedCustom: true, expandedTeams: new Set() };
+  renderDamagePokemonPicker();
+  $("#damage-pokemon-search")?.focus({ preventScroll: true });
+}
+
+function closeDamagePokemonPicker() {
+  state.pokemonPicker = null;
+  const drawer = $("#damage-pokemon-drawer");
+  if (!drawer) return;
+  drawer.hidden = true;
+  drawer.setAttribute("aria-hidden", "true");
+  drawer.classList.remove("open");
 }
 
 function describePreset(preset, side) {
@@ -206,16 +320,16 @@ function statTableMarkup(side, preset) {
   </div>`;
 }
 
-function hydrateSideEditor(side, preset) {
+function hydrateSideEditor(side, preset, customName = "") {
   const editor = $(`#damage-${side}-editor`);
   if (!editor) return;
   const gen = Generations.get(currentGeneration());
   const member = preset?.member;
-  const name = titleCase(preset ? getPresetName(preset) : side === "attacker" ? "Pikachu" : "Charizard");
+  const name = titleCase(preset ? getPresetName(preset) : customName || (side === "attacker" ? "Pikachu" : "Charizard"));
   const level = preset ? currentLevel(preset) : 50;
   const nature = titleCase(member?.nature || "Hardy");
   const presetMoves = preset?.member.moves || [];
-  editor.innerHTML = `<div class="damage-species-row"><label class="damage-field"><span>Pokémon</span><select id="damage-${side}-name" class="text-input" aria-label="Choose ${side === "attacker" ? "Pokémon 1" : "Pokémon 2"}"><option value="${escapeHTML(name)}">${escapeHTML(name)}</option></select></label><div class="damage-type-readout"><span>Type</span><strong id="damage-${side}-types">?</strong></div></div>
+  editor.innerHTML = `<input id="damage-${side}-name" type="hidden" value="${escapeHTML(name)}"><div class="damage-species-row"><div class="damage-field"><span>Pokémon</span><strong class="damage-current-species" id="damage-${side}-species-name">${escapeHTML(name)}</strong></div><div class="damage-type-readout"><span>Type</span><strong id="damage-${side}-types">?</strong></div></div>
     <div class="damage-editor-fields">
       <label class="damage-field"><span>Level</span><input id="damage-${side}-level" class="text-input" type="number" min="1" max="100" value="${level}"></label>
       <label class="damage-field"><span>Tera type</span><select id="damage-${side}-tera">${selectMarkup(TYPE_OPTIONS.map((value) => [value, value || "None"]))}</select></label>
@@ -255,6 +369,7 @@ function hydrateSideEditor(side, preset) {
     ability.value = savedAbility.value;
     updatePokemonReadout(side);
   }
+  updatePokemonPickerButton(side);
 }
 
 function natureOptions(selected = "Hardy") {
@@ -276,6 +391,7 @@ function updatePokemonReadout(side, speciesChanged = false) {
     }
     return;
   }
+  $(`#damage-${side}-species-name`).textContent = species.name;
   $(`#damage-${side}-types`).textContent = (species.types || []).join(" / ") || "?";
   const gender = $(`#damage-${side}-gender`);
   if (speciesChanged || !gender.options.length) {
@@ -343,16 +459,8 @@ function syncSideMoveRows(side) {
 }
 
 function populateSideOptions(side, gen) {
-  const speciesSelect = $(`#damage-${side}-name`);
   const moveList = $(`#damage-${side}-move-options`);
   const itemList = $(`#damage-${side}-item-options`);
-  const species = getSpeciesRecords();
-  const selectedSpecies = speciesSelect?.value;
-  if (speciesSelect) {
-    speciesSelect.innerHTML = species.map(({ name }) => `<option value="${escapeHTML(name)}">${escapeHTML(name)}</option>`).join("");
-    const matchingSpecies = species.find((entry) => toID(entry.name) === toID(selectedSpecies));
-    speciesSelect.value = matchingSpecies?.name || "";
-  }
   const moves = [...gen.moves].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
   const items = [...gen.items].map(({ name }) => name).sort((a, b) => a.localeCompare(b));
   if (moveList) moveList.innerHTML = moves.map((name) => `<option value="${escapeHTML(name)}"></option>`).join("");
@@ -422,6 +530,7 @@ function syncPresetPanel(side, resetMove = false) {
       return `<button class="damage-move-choice ${selected === move ? "selected" : ""}" type="button" title="${escapeHTML(moveInfo)}" data-damage-move="${escapeHTML(move)}" data-damage-move-side="${side}" aria-pressed="${selected === move}">${type ? `<span class="type-pill" style="--type-color:${TYPE_COLORS[type.toLowerCase()] || "#8793a7"}">${escapeHTML(titleCase(type))}</span>` : ""}<strong>${escapeHTML(titleCase(move))}</strong><span class="damage-move-meta">${escapeHTML(moveInfo)}</span><span class="damage-move-preview">${escapeHTML(preview)}</span></button>`;
     }).join("")
     : '<p class="muted damage-no-moves">Choose moves in this Pokémon panel or select a saved set.</p>';
+  updatePokemonPickerButton(side);
 }
 
 function populateGenerationData() {
@@ -627,6 +736,7 @@ export function updateDamageCalculatorContext(context) {
   if (!state.initialized) return;
   renderPresets("attacker");
   renderPresets("defender");
+  if (state.pokemonPicker) renderDamagePokemonPicker();
   queueCalculation();
 }
 
@@ -644,26 +754,53 @@ export function initializeDamageCalculator() {
   const container = $("#damage-view");
   container.addEventListener("change", (event) => {
     syncFieldButtons();
-    const { id } = event.target;
-    if (id === "damage-attacker-preset") {
-      state.attackerPreset = event.target.value;
-      syncPresetPanel("attacker", true);
-    } else if (id === "damage-defender-preset") {
-      state.defenderPreset = event.target.value;
-      syncPresetPanel("defender", true);
-    }
-    if (event.target.matches("[data-side-move]")) {
+    if (event.target.matches("[data-damage-picker-type]")) {
+      if (!state.pokemonPicker) return;
+      state.pokemonPicker.type = event.target.value;
+      renderDamagePokemonPicker();
+    } else if (event.target.matches("[data-damage-picker-ability]")) {
+      if (!state.pokemonPicker) return;
+      state.pokemonPicker.ability = event.target.value;
+      renderDamagePokemonPicker();
+    } else if (event.target.matches("[data-side-move]")) {
       const side = event.target.dataset.sideMove;
       syncSideMoveRows(side);
       syncPresetPanel(side);
       queueCalculation();
     } else if (event.target.matches("[data-side-move-critical], [data-side-move-mode], [data-side-move-hits]")) {
       queueCalculation();
-    } else if (event.target.id === "damage-attacker-preset" || event.target.id === "damage-defender-preset") refreshFieldDamage();
-    else if (isFieldInput(event.target)) refreshFieldDamage();
+    } else if (isFieldInput(event.target)) refreshFieldDamage();
     else queueCalculation();
   });
   container.addEventListener("click", (event) => {
+    const pickerButton = event.target.closest("[data-open-damage-pokemon]");
+    if (pickerButton) {
+      openDamagePokemonPicker(pickerButton.dataset.openDamagePokemon);
+      return;
+    }
+    if (event.target.closest("[data-close-damage-pokemon]")) {
+      closeDamagePokemonPicker();
+      return;
+    }
+    const customSpecies = event.target.closest("[data-select-damage-species]");
+    const teamSet = event.target.closest("[data-select-damage-preset]");
+    if (customSpecies || teamSet) {
+      const { side } = state.pokemonPicker;
+      if (customSpecies) {
+        const selectedSpecies = customSpecies.dataset.selectDamageSpecies;
+        if (side === "attacker") state.attackerPreset = "custom";
+        else state.defenderPreset = "custom";
+        hydrateSideEditor(side, null, selectedSpecies);
+        syncPresetPanel(side);
+      } else {
+        if (side === "attacker") state.attackerPreset = teamSet.dataset.selectDamagePreset;
+        else state.defenderPreset = teamSet.dataset.selectDamagePreset;
+        syncPresetPanel(side, true);
+      }
+      closeDamagePokemonPicker();
+      refreshFieldDamage();
+      return;
+    }
     const dynamaxButton = event.target.closest("[data-dynamax-toggle]");
     if (dynamaxButton) {
       const side = dynamaxButton.dataset.dynamaxToggle;
@@ -700,17 +837,33 @@ export function initializeDamageCalculator() {
     calculateDamage();
   });
   container.addEventListener("input", (event) => {
-    if (event.target.matches("[id$='-name']") && event.target.closest(".damage-pokemon-editor")) {
-      const side = event.target.id.includes("attacker") ? "attacker" : "defender";
-      updatePokemonReadout(side, true);
-    }
-    if (event.target.matches("[data-side-move]")) {
+    if (event.target.matches("#damage-pokemon-search") && state.pokemonPicker) {
+      state.pokemonPicker.query = event.target.value;
+      const caret = event.target.selectionStart;
+      renderDamagePokemonPicker();
+      const search = $("#damage-pokemon-search");
+      search?.focus({ preventScroll: true });
+      if (caret !== null) search?.setSelectionRange(caret, caret);
+    } else if (event.target.matches("[data-side-move]")) {
       const side = event.target.dataset.sideMove;
       syncSideMoveRows(side);
       syncPresetPanel(side);
       queueCalculation();
     } else if (isFieldInput(event.target)) refreshFieldDamage();
     else queueCalculation();
+  });
+  const drawer = $("#damage-pokemon-drawer");
+  drawer.addEventListener("toggle", (event) => {
+    if (!state.pokemonPicker || !(event.target instanceof HTMLDetailsElement)) return;
+    if (event.target.hasAttribute("data-damage-picker-custom")) state.pokemonPicker.expandedCustom = event.target.open;
+    else {
+      const teamId = event.target.dataset.damagePickerTeam;
+      if (event.target.open) state.pokemonPicker.expandedTeams.add(teamId);
+      else state.pokemonPicker.expandedTeams.delete(teamId);
+    }
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.pokemonPicker) closeDamagePokemonPicker();
   });
   queueCalculation();
 }

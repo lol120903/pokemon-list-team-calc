@@ -406,3 +406,125 @@
   color: var(--text-secondary);
   font-size: 10px;
 }
+
+.damage-pokemon-picker-button {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: #182232;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.damage-pokemon-picker-button:hover,
+.damage-pokemon-picker-button:focus-visible {
+  border-color: var(--focus);
+  background: #192639;
+}
+
+.damage-pokemon-picker-button > span:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.damage-pokemon-picker-button strong,
+.damage-pokemon-picker-button small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.damage-pokemon-picker-button small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.damage-picker-action {
+  flex: 0 0 auto;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.damage-current-species {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.damage-pokemon-drawer {
+  right: 0;
+  left: auto;
+  width: min(480px, 100vw);
+}
+
+.damage-picker-groups {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  align-content: start;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.damage-picker-group {
+  min-width: 0;
+  border: 1px solid rgba(154, 168, 187, .17);
+  border-radius: 9px;
+  background: rgba(9, 14, 23, .24);
+}
+
+.damage-picker-group > summary {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  list-style-position: inside;
+}
+
+.damage-picker-group > summary span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.damage-picker-options {
+  max-height: min(44dvh, 500px);
+  overflow-y: auto;
+  border-top: 1px solid rgba(154, 168, 187, .12);
+}
+
+.damage-pokemon-option {
+  gap: 4px;
+  padding: 9px 10px;
+}
+
+.damage-pokemon-option .selector-move-heading {
+  min-width: 0;
+}
+
+.damage-pokemon-option .selector-move-heading strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.damage-pokemon-option-meta {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
